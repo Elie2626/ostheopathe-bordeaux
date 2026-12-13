@@ -53,17 +53,21 @@
     bar.setAttribute('role', 'dialog');
     bar.setAttribute('aria-label', 'Gestion des cookies');
     // Petite barre discrète en bas d'écran (Refuser aussi visible qu'Accepter, comme l'exige la CNIL).
+    // Barre sombre en bas d'écran : Ok / Non / En savoir plus, et une croix (= refus).
     bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:9999;' +
-      'display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;' +
-      'background:rgba(255,255,255,.96);color:#444;border-top:1px solid #e5e5e5;padding:6px 12px;' +
-      'font:12px/1.4 "DM Sans",system-ui,sans-serif;';
-    var btn = 'padding:3px 12px;border-radius:999px;border:1px solid #bbb;background:#fff;color:#222;cursor:pointer;font:inherit';
+      'background:#1a1a1a;color:#fff;text-align:center;padding:14px 44px 14px;' +
+      'font:15px/1.5 "DM Sans",system-ui,sans-serif;';
+    var btn = 'padding:3px 8px;border-radius:4px;border:0;background:#e8e8e8;color:#222;cursor:pointer;font:inherit;text-decoration:none;display:inline-block';
     bar.innerHTML =
-      '<span>Cookies de mesure des annonces Google. <a href="politique-confidentialite.html" style="color:inherit">Infos</a></span>' +
-      '<span style="display:flex;gap:6px">' +
-      '<button type="button" data-choice="denied" style="' + btn + '">Refuser</button>' +
-      '<button type="button" data-choice="granted" style="' + btn + '">Accepter</button>' +
-      '</span>';
+      '<p style="margin:0 0 10px">Nous utilisons des cookies pour mesurer l\'efficacité de nos annonces. ' +
+      'Vous êtes libre de les accepter ou de les refuser.</p>' +
+      '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">' +
+      '<button type="button" data-choice="granted" style="' + btn + '">Ok</button>' +
+      '<button type="button" data-choice="denied" style="' + btn + '">Non</button>' +
+      '<a href="politique-confidentialite.html" style="' + btn + ';border-radius:999px">En savoir plus</a>' +
+      '</div>' +
+      '<button type="button" data-choice="denied" aria-label="Fermer (refuser)" ' +
+      'style="position:absolute;right:12px;top:50%;transform:translateY(-50%);background:none;border:0;color:#aaa;font-size:26px;line-height:1;cursor:pointer">&times;</button>';
     bar.addEventListener('click', function (e) {
       var choice = e.target && e.target.getAttribute('data-choice');
       if (!choice) return;
