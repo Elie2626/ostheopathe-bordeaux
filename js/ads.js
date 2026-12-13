@@ -52,16 +52,18 @@
     var bar = document.createElement('div');
     bar.setAttribute('role', 'dialog');
     bar.setAttribute('aria-label', 'Gestion des cookies');
-    bar.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;z-index:9999;max-width:560px;margin:0 auto;' +
-      'background:#fff;color:#222;border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.18);padding:18px 20px;' +
-      'font:14px/1.5 "DM Sans",system-ui,sans-serif;';
+    // Petite barre discrète en bas d'écran (Refuser aussi visible qu'Accepter, comme l'exige la CNIL).
+    bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:9999;' +
+      'display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;' +
+      'background:rgba(255,255,255,.96);color:#444;border-top:1px solid #e5e5e5;padding:6px 12px;' +
+      'font:12px/1.4 "DM Sans",system-ui,sans-serif;';
+    var btn = 'padding:3px 12px;border-radius:999px;border:1px solid #bbb;background:#fff;color:#222;cursor:pointer;font:inherit';
     bar.innerHTML =
-      '<p style="margin:0 0 12px">Ce site utilise des cookies pour mesurer l\'efficacité de ses annonces Google. ' +
-      'Vous pouvez les accepter ou les refuser. <a href="politique-confidentialite.html" style="color:inherit">En savoir plus</a></p>' +
-      '<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">' +
-      '<button type="button" data-choice="denied" style="padding:8px 16px;border-radius:999px;border:1px solid #bbb;background:#fff;color:#222;cursor:pointer;font:inherit">Refuser</button>' +
-      '<button type="button" data-choice="granted" style="padding:8px 16px;border-radius:999px;border:0;background:#222;color:#fff;cursor:pointer;font:inherit">Accepter</button>' +
-      '</div>';
+      '<span>Cookies de mesure des annonces Google. <a href="politique-confidentialite.html" style="color:inherit">Infos</a></span>' +
+      '<span style="display:flex;gap:6px">' +
+      '<button type="button" data-choice="denied" style="' + btn + '">Refuser</button>' +
+      '<button type="button" data-choice="granted" style="' + btn + '">Accepter</button>' +
+      '</span>';
     bar.addEventListener('click', function (e) {
       var choice = e.target && e.target.getAttribute('data-choice');
       if (!choice) return;
