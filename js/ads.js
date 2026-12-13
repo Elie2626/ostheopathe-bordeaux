@@ -52,7 +52,6 @@
     var bar = document.createElement('div');
     bar.setAttribute('role', 'dialog');
     bar.setAttribute('aria-label', 'Gestion des cookies');
-    // Petite barre discrète en bas d'écran (Refuser aussi visible qu'Accepter, comme l'exige la CNIL).
     // Barre sombre sur une seule ligne en bas d'écran : texte, Ok / Non / Infos, croix (= refus).
     bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:9999;' +
       'display:flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;' +
