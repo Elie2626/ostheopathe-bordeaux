@@ -1,7 +1,7 @@
 /* ─── Google Ads : balise, consentement (RGPD) et suivi des RDV Doctolib ─── */
 (function () {
   var AW_ID = 'AW-18613339597';
-  var CONVERSION = AW_ID + '/8Jh0CPO7u8UdEM2LxKtF';
+  var CONVERSION = AW_ID + '/hPv2CK-Wt8wdEM2LxKtF'; // « Clic Doctolib » (Prise de rendez-vous);
   var STORAGE_KEY = 'consent_ads_v1';
 
   window.dataLayer = window.dataLayer || [];
@@ -80,7 +80,7 @@
       if (!link) return;
       gtag('event', 'conversion', {
         send_to: CONVERSION,
-        value: 1.0,
+        value: 65.0,
         currency: 'EUR',
         transport_type: 'beacon'
       });
