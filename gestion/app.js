@@ -327,16 +327,17 @@ function csvForm(fields, form) {
 }
 
 /* ───── Impression / PDF ───── */
-function printDoc(title, content) {
+async function printDoc(title, content) {
   $('#print').innerHTML = out(content);
+  await Promise.all([...document.querySelectorAll('#print img')].map(i => i.decode().catch(() => {}))); // sinon le logo peut manquer
   const t = document.title; document.title = title;
   addEventListener('afterprint', () => { document.title = t; }, { once: true });
   window.print();
 }
-const sender = e => h`<div><strong>${e.nom}</strong><br>${e.titre}<br>${e.adresse}<br>${e.cp} ${e.ville}<br>${e.tel}${e.email && h`<br>${e.email}`}${e.siret && h`<br>SIRET ${e.siret}`}${e.rpps && h`<br>RPPS / ADELI ${e.rpps}`}</div>`;
+const sender = e => h`<div><img class="logo" src="${LOGO}" alt="" width="84" height="84" style="margin-bottom:10pt"><strong>${e.nom}</strong><br>${e.titre}<br>${e.adresse}<br>${e.cp} ${e.ville}<br>${e.tel}${e.email && h`<br>${e.email}`}${e.siret && h`<br>SIRET ${e.siret}`}${e.rpps && h`<br>RPPS / ADELI ${e.rpps}`}</div>`;
 function printInvoice(f) {
   const avoir = f.type === 'avoir';
-  printDoc(`${avoir ? 'Avoir' : 'Facture'} ${f.numero}`, h`<div class="r">${sender(f.emetteur)}<div><strong>${f.client.nom}</strong><div class="pre">${f.client.adresse}</div></div></div>
+  return printDoc(`${avoir ? 'Avoir' : 'Facture'} ${f.numero}`, h`<div class="r">${sender(f.emetteur)}<div><strong>${f.client.nom}</strong><div class="pre">${f.client.adresse}</div></div></div>
     <h1>${avoir ? 'Avoir' : 'Facture'} n° ${f.numero}</h1><p>Émis${avoir ? '' : 'e'} le ${fr(f.date)}${avoir && h`, annule la facture n° ${f.ref}`}</p>
     <table><thead><tr><th>Désignation</th><th>Date de la séance</th><th class="num">Qté</th><th class="num">Montant</th></tr></thead><tbody><tr><td>${f.libelle}</td><td>${fr(f.acte)}</td><td class="num">1</td><td class="num">${eur(f.total)}</td></tr></tbody>
     <tfoot><tr><td colspan="3">Total ${avoir ? 'à déduire' : 'à payer'}</td><td class="num">${eur(f.total)}</td></tr></tfoot></table>
@@ -573,7 +574,7 @@ const F = {
     S.factures.push(a); o.annulee = a.numero; touch(); closeModal(); render();
   },
   depense(d) { const m = cents(d.montant); if (!(m > 0)) return fail('Montant invalide.'); S.depenses.push({ id: uid(), date: d.date, libelle: d.libelle, categorie: d.categorie, mode: d.mode, montant: m }); year = d.date.slice(0, 4); touch(); closeModal(); render(); },
-  letter(d) { const s = S.settings; printDoc(d.titre, h`<div class="r">${sender(s)}<div>${s.ville}, le ${long(today(), { day: 'numeric', month: 'long', year: 'numeric' })}</div></div><h1>${d.titre}</h1><p class="pre" style="margin-top:20pt">${d.texte}</p><p class="foot" style="text-align:right">${s.nom}<br>${s.titre}</p>`); },
+  letter(d) { const s = S.settings; return printDoc(d.titre, h`<div class="r">${sender(s)}<div>${s.ville}, le ${long(today(), { day: 'numeric', month: 'long', year: 'numeric' })}</div></div><h1>${d.titre}</h1><p class="pre" style="margin-top:20pt">${d.texte}</p><p class="foot" style="text-align:right">${s.nom}<br>${s.titre}</p>`); },
   csvMap(d) {
     let n = 0, skip = 0; const seen = new Set(S.patients.map(p => [norm(p.nom), norm(p.prenom), p.naissance || ''].join('|')));
     if (d.nom === '') return fail('Indiquez au moins la colonne du nom.');
@@ -661,7 +662,7 @@ const A = {
     const fs = S.files.filter(f => f.patientId === id); S.patients = S.patients.filter(p => p.id !== id); for (const c of ['seances', 'rdvs', 'files']) S[c] = S[c].filter(x => x.patientId !== id);
     touch(); await flush(); if (!demo && !dirty) await write((kv, fl) => fs.forEach(f => fl.delete(f.id))); go('patients'); }); },
   newInvoice(e) { invoiceForm(e.dataset.p, e.dataset.s || ''); },
-  printInvoice(e) { printInvoice(by('factures', e.dataset.id)); },
+  printInvoice(e) { return printInvoice(by('factures', e.dataset.id)); },
   pay(e) { const f = by('factures', e.dataset.id); modal(h`<h2>Encaisser la facture ${f.numero}</h2><p>${f.client.nom}, ${eur(f.total)}</p><form data-f="pay" data-id="${f.id}"><div class="grid"><label>Mode<select name="mode">${opts(MODES)}</select></label><label>Date<input type="date" name="date" value="${today()}" max="${today()}" required></label></div><div class="acts"><button type="button" data-a="close">Fermer</button><button class="p">Enregistrer le paiement</button></div></form>`); },
   remind(e) {
     const f = by('factures', e.dataset.id), p = by('patients', f.patientId), t = `Bonjour ${p ? p.prenom : ''},\n\nSauf erreur de ma part, la facture n° ${f.numero} du ${fr(f.date)}, d'un montant de ${eur(f.total)}, reste à régler. Si le paiement a déjà été fait, merci de ne pas tenir compte de ce message.\n\nBien à vous,\n${S.settings.nom}`;
@@ -691,7 +692,7 @@ const A = {
   printFile(e) {
     const p = by('patients', e.dataset.id), L = { naissance: 'Naissance', tel: 'Téléphone', email: 'E-mail', adresse: 'Adresse', cp: 'Code postal', ville: 'Ville', profession: 'Profession', sport: 'Sport', medecin: 'Médecin', representant: 'Représentant légal', alerte: 'Alerte', antecedents: 'Antécédents', chirurgies: 'Chirurgies', traumas: 'Traumatismes', traitements: 'Traitements, allergies', grossesse: 'Grossesse, naissance', notes: 'Notes' }, M = { motif: 'Motif', evaAvant: 'Douleur avant (/10)', evaApres: 'Douleur après (/10)', anamnese: 'Anamnèse', tests: 'Examen', traitement: 'Traitement', conseils: 'Conseils', suivi: 'Suivi' };
     const ln = (o, m) => Object.entries(m).filter(([k]) => o[k]).map(([k, t]) => h`<p class="pre"><b>${t} :</b> ${k === 'naissance' ? fr(o[k]) : o[k]}</p>`);
-    printDoc(`Dossier ${name(p)}`, h`<h1>${name(p)}</h1><p>Dossier édité le ${fr(today())} par ${S.settings.nom}</p>${ln(p, L)}${S.seances.filter(s => s.patientId === p.id).sort((a, b) => a.date.localeCompare(b.date)).map(s => h`<section><h2>Séance du ${fr(s.date)}</h2>${ln(s, M)}${s.points && s.points.length ? bodySvg(s) : ''}</section>`)}`);
+    return printDoc(`Dossier ${name(p)}`, h`<h1>${name(p)}</h1><p>Dossier édité le ${fr(today())} par ${S.settings.nom}</p>${ln(p, L)}${S.seances.filter(s => s.patientId === p.id).sort((a, b) => a.date.localeCompare(b.date)).map(s => h`<section><h2>Séance du ${fr(s.date)}</h2>${ln(s, M)}${s.points && s.points.length ? bodySvg(s) : ''}</section>`)}`);
   },
   async openFile(e) {
     const f = by('files', e.dataset.id); if (demo) return;
