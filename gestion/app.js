@@ -74,7 +74,7 @@ function flush() {
     if (!dirty || !S) return;
     if (demo) { dirty = false; return; }
     dirty = false;
-    try { const e = await encrypt(key, pack(S)); await write(kv => kv.put(e, 'state')); saveError(''); }
+    try { const e = await encrypt(key, pack(S)); await write(kv => { kv.put(e, 'state'); kv.put(changed || !!autoRun, 'unsynced'); }); saveError(''); }
     catch (x) { dirty = true; saveError('Enregistrement impossible : ' + (x && x.message || x) + '. Téléchargez une sauvegarde depuis Réglages avant de fermer.'); }
   });
   return chain;
@@ -140,10 +140,10 @@ function lockScreen(mode, extra = {}) {
       <p class="small" style="margin-top:20px"><button class="link" data-a="demo">Essayer avec des données fictives</button> · <button class="link" data-a="restoreScreen">Restaurer une sauvegarde</button></p>`,
     code: () => h`<h2>Votre code de secours</h2><p>Si vous oubliez votre mot de passe, ce code est le seul moyen d'ouvrir vos dossiers. Notez-le sur papier, rangé hors du cabinet.</p><p class="code">${extra.code.match(/.{4}/g).join('-')}</p>
       <form data-f="codeOk" class="stack"><label class="chk"><input type="checkbox" required>J'ai noté le code en lieu sûr</label><button class="p">Continuer</button></form>`,
-    unlock: () => h`<h2>Cabinet verrouillé</h2><form data-f="unlock" class="stack">${pw('a', 'Mot de passe', 'current-password')}<div id="err" role="alert"></div><button class="p">Ouvrir</button></form>
+    unlock: () => h`<h2>Cabinet verrouillé</h2>${lockNote && h`<p class="note ${lockNote[0] ? 'good' : 'red'}">${lockNote[1]}</p>`}<form data-f="unlock" class="stack">${pw('a', 'Mot de passe', 'current-password')}<div id="err" role="alert"></div><button class="p">Ouvrir</button></form>
       <p class="small" style="margin-top:20px"><button class="link" data-a="recoverScreen">Mot de passe oublié</button> · <button class="link" data-a="restoreScreen">Restaurer une sauvegarde</button></p>`,
     recover: () => h`<h2>Mot de passe oublié</h2><form data-f="recover" class="stack"><label>Code de secours<input name="code" autocomplete="off" required></label>${pw('a', 'Nouveau mot de passe', 'new-password')}${pw('b', 'Confirmer', 'new-password')}<div id="err" role="alert"></div><div class="row"><button class="p">Réinitialiser</button><button type="button" data-a="lockHome">Retour</button></div></form>`,
-    restore: () => h`<h2>Restaurer une sauvegarde</h2><p>Le mot de passe demandé est celui utilisé au moment de la sauvegarde.</p><form data-f="restore" class="stack"><label>Fichier .cabinet<input type="file" name="file" required></label>${pw('a', 'Mot de passe de la sauvegarde', 'current-password')}
+    restore: () => h`<h2>Restaurer une sauvegarde</h2><p>Pour installer un deuxième ordinateur, choisissez « transfert.cabinet » sur la clé USB. Le mot de passe demandé est celui utilisé au moment de la sauvegarde.</p><form data-f="restore" class="stack"><label>Fichier .cabinet<input type="file" name="file" required></label>${pw('a', 'Mot de passe de la sauvegarde', 'current-password')}
       ${vault && h`<div class="note red">Toutes les données actuelles de cet appareil seront remplacées par celles de la sauvegarde.</div><label class="chk"><input type="checkbox" required>J'ai compris, remplacer les données</label>`}
       <div id="err" role="alert"></div><div class="row"><button class="p">Restaurer</button><button type="button" data-a="lockHome">Retour</button></div></form>`
   }[mode]();
@@ -151,10 +151,12 @@ function lockScreen(mode, extra = {}) {
   const i = $('#app input'); if (i) i.focus();
 }
 const lockHome = () => lockScreen(!db ? 'nostore' : vault ? 'unlock' : 'create');
+let lockNote = null;
 async function lock() {
   if (demo) { demo = false; S = null; closeModal(); return lockHome(); }
-  await autoBackup(); await flush();
-  if (dirty) return; // enregistrement en échec : ne pas perdre la saisie
+  await autoRun; await autoBackup(); await flush();
+  if (dirty) return;
+  lockNote = !folder ? null : folderState === 'ok' && !changed ? [true, 'La clé est à jour. Éjectez-la avant de la retirer.'] : [false, 'La clé n\'est PAS à jour. Rouvrez le logiciel avant de changer d\'ordinateur.']; // enregistrement en échec : ne pas perdre la saisie
   S = null; key = null; closeModal(); $('#print').innerHTML = ''; $('#dlg').innerHTML = ''; lockHome();
 }
 let last = Date.now();
@@ -165,16 +167,16 @@ function enter() { last = Date.now(); render(); if (!demo && navigator.storage &
 const checkNew = d => d.a.length < 12 ? 'Le mot de passe doit contenir au moins 12 caractères.' : d.a !== d.b ? 'Les deux mots de passe sont différents.' : '';
 
 /* ───── Sauvegarde : ligne d'en-tête JSON puis blocs chiffrés ───── */
-async function makeBackup() {
+async function makeBackup(sync) {
   const st = await encrypt(key, pack({ ...S, lastBackup: today() })), parts = [st.ct], files = [];
   for (const f of S.files) {
     const e = await get('files', f.id);
     if (e) { files.push({ id: f.id, iv: b64(e.iv), len: e.ct.byteLength }); parts.push(e.ct); }
   }
-  const head = JSON.stringify({ format: 'cabinet-osteo', v: 1, vault, state: { iv: b64(st.iv), len: st.ct.byteLength }, files });
+  const head = JSON.stringify({ format: 'cabinet-osteo', v: 1, sync, vault, state: { iv: b64(st.iv), len: st.ct.byteLength }, files });
   return new Blob([head + '\n', ...parts], { type: 'application/octet-stream' });
 }
-async function readBackup(file, password) {
+async function readHead(file) {
   let pos = -1, off = 0, head;
   const dec = [];
   while (pos < 0 && off < file.size && off < 64e6) { // l'en-tête peut dépasser un bloc s'il y a beaucoup de pièces jointes
@@ -184,47 +186,105 @@ async function readBackup(file, password) {
   try { head = JSON.parse(await new Blob(dec).text()); } catch { head = null; }
   if (!head || head.format !== 'cabinet-osteo') throw new Error('Ce fichier n\'est pas une sauvegarde du logiciel.');
   if (head.v !== 1) throw new Error('Cette sauvegarde vient d\'une version plus récente.');
+  return { head, pos: pos + 1 };
+}
+async function readBackup(file, password) {
+  const { head, pos } = await readHead(file);
   let raw; try { raw = await unwrap(head.vault.pw, password); } catch { throw new Error('Mot de passe incorrect pour cette sauvegarde.'); }
-  const k = await aes(raw); pos++;
+  return readBody(file, head, pos, await aes(raw));
+}
+async function readBody(file, head, pos, k) {
   const total = pos + head.state.len + sum(head.files, f => f.len);
   if (file.size !== total) throw new Error('Sauvegarde incomplète ou abîmée.');
   const next = async (m) => { const e = { iv: unb64(m.iv), ct: await file.slice(pos, pos + m.len).arrayBuffer() }; pos += m.len; return e; };
   const state = await next(head.state), data = unpack(await decrypt(k, state)), files = [];
   for (const f of head.files) { const e = await next(f); await decrypt(k, e); files.push([f.id, e]); }
-  return { vault: head.vault, state, data, files, k };
+  return { vault: head.vault, sync: head.sync, state, data, files, k };
 }
 function download(blob, n) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = n; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
 const csvCell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(,\d+)?$/.test(s)) s = "'" + s; return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const csv = (rows, n) => download(new Blob(['\ufeff' + rows.map(r => r.map(csvCell).join(';')).join('\r\n')], { type: 'text/csv' }), n);
 
-/* ───── Sauvegarde automatique dans un dossier choisi (Chrome, Edge) ───── */
-let changed = false, folder = null, folderState = '', autoRun = null;
+/* ───── Sauvegarde automatique et passage d'un ordinateur à l'autre (Chrome, Edge) ─────
+   Le dossier choisi (clé USB) contient transfert.cabinet, la version la plus récente, et une copie par jour.
+   Chaque écriture porte un numéro de version. `seen` est la dernière version de la clé connue de cet ordinateur :
+   si la clé en contient une autre, c'est que l'autre ordinateur a travaillé entre-temps. */
+const TRANSFER = 'transfert.cabinet';
+let changed = false, folder = null, folderState = '', autoRun = null, device = null, seen = null, other = null;
 const canFolder = () => typeof window.showDirectoryPicker === 'function';
+const stamp = t => new Date(t).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+const where = y => `${y.nom ? `sur « ${y.nom} » ` : ''}le ${stamp(y.date)}`;
+async function loadDevice() {
+  device = await get('kv', 'device'); seen = await get('kv', 'seen') || null;
+  if (!device) { device = { id: uid(), nom: '' }; await write(kv => kv.put(device, 'device')); }
+}
+function setFolder(st) { folderState = st; const b = $('#fbar'); if (b) b.innerHTML = out(folderBar()); }
+function folderBar() {
+  const m = {
+    pause: ['La clé de sauvegarde attend votre autorisation. Réactivez-la avant de saisir quoi que ce soit.', 'resumeFolder', 'Réactiver'],
+    error: ['La sauvegarde automatique a échoué. Branchez la clé USB ou le disque avant de saisir quoi que ce soit, puis réessayez.', 'resumeFolder', 'Réessayer'],
+    diverge: ['Cet ordinateur et la clé contiennent des modifications différentes. La sauvegarde automatique est arrêtée tant que vous n\'avez pas choisi.', 'showDiverge', 'Choisir'],
+    foreign: ['Le dossier choisi contient les données d\'un autre espace. Rien n\'y est enregistré.', 'showForeign', 'Que faire ?']
+  }[folderState];
+  return m && !demo ? h`<div class="bar red">${m[0]} <button data-a="${m[1]}">${m[2]}</button></div>` : '';
+}
 async function openFolder(askUser) {
-  if (demo) return;
-  folder = await get('kv', 'folder') || null; if (!folder) { folderState = ''; return; }
+  folder = await get('kv', 'folder') || null; if (!folder) return setFolder('');
   const o = { mode: 'readwrite' }; let p = 'prompt';
   try { p = await folder.queryPermission(o); if (p !== 'granted' && askUser) p = await folder.requestPermission(o); } catch { p = 'prompt'; }
-  folderState = p === 'granted' ? 'ok' : 'pause';
+  setFolder(p === 'granted' ? 'ok' : 'pause');
+}
+async function transferFile() {
+  for await (const n of folder.keys()) if (n === TRANSFER) return (await folder.getFileHandle(TRANSFER)).getFile(); // lève une erreur si la clé est absente
+  return null;
+}
+async function put(n, blob) {
+  const w = await (await folder.getFileHandle(n, { create: true })).createWritable();
+  try { await w.write(blob); await w.close(); } catch (x) { await w.abort().catch(() => {}); throw x; } // l'ancien fichier reste intact
+}
+async function adopt(b) { // remplace les données de cet ordinateur par celles de la clé
+  await write((kv, fl) => { fl.clear(); kv.put(b.vault, 'vault'); kv.put(b.state, 'state'); kv.put(b.sync.ver, 'seen'); kv.put(false, 'unsynced'); b.files.forEach(([id, e]) => fl.put(e, id)); });
+  const pw = vault.pw.ct !== b.vault.pw.ct; vault = b.vault; seen = b.sync.ver; S = migrate(b.data); changed = dirty = false; other = null; render();
+  tell('Dossiers mis à jour', `Cet ordinateur a repris la version enregistrée ${where(b.sync)}.${pw ? ' Le mot de passe a aussi été changé : utilisez le nouveau la prochaine fois.' : ''}`);
+}
+// Vrai si l'on peut écrire sur la clé sans écraser le travail de l'autre ordinateur.
+async function syncCheck() {
+  const f = await transferFile(); if (!f) return true;
+  const { head, pos } = await readHead(f), y = head.sync;
+  if (y.ver === seen) return true;
+  if (y.device === device.id) { seen = y.ver; return true; } // notre propre écriture, interrompue avant d'être notée ici
+  let b; try { await decrypt(key, { iv: unb64(head.state.iv), ct: await f.slice(pos, pos + head.state.len).arrayBuffer() }); } catch { setFolder('foreign'); return false; }
+  if (!changed && !dirty) { modal(h`<h2>Mise à jour depuis la clé…</h2>`); try { b = await readBody(f, head, pos, key); } catch (x) { closeModal(); throw x; } }
+  if (changed || dirty) { closeModal(); other = y; setFolder('diverge'); return false; }
+  await adopt(b); return true;
 }
 function autoBackup(force) {
   if (autoRun) return autoRun;
-  if (demo || !S || !folder || folderState === 'pause' || (!changed && !force)) return Promise.resolve();
+  if (demo || !S || !folder || !['ok', 'error'].includes(folderState) || (!changed && !force)) return Promise.resolve();
+  let ran = false;
   return autoRun = (async () => {
-    changed = false;
     try {
-      const f = await folder.getFileHandle(`auto-${today()}.cabinet`, { create: true }), w = await f.createWritable();
-      try { await w.write(await makeBackup()); await w.close(); } catch (x) { await w.abort().catch(() => {}); throw x; } // l'ancien fichier reste intact
+      if (!await syncCheck()) return;
+      const f = await transferFile(); if (f && !changed && !dirty) return setFolder('ok');
+      changed = false; ran = true; await flush(); if (dirty) throw new Error('enregistrement local impossible');
+      const sync = { ver: uid(), device: device.id, nom: device.nom, date: Date.now() }, blob = await makeBackup(sync);
+      await put(`auto-${today()}.cabinet`, blob); await put(TRANSFER, blob);
       const old = []; for await (const n of folder.keys()) if (/^auto-\d{4}-\d\d-\d\d\.cabinet$/.test(n)) old.push(n);
       for (const n of old.sort().slice(0, -30)) await folder.removeEntry(n);
-      folderState = 'ok'; if (S && S.lastBackup !== today()) { const c = changed; S.lastBackup = today(); touch(); changed = c; }
-    } catch (x) { console.warn(x); changed = true; folderState = x && x.name === 'NotAllowedError' ? 'pause' : 'error'; }
-    finally { autoRun = null; }
+      seen = sync.ver; await write(kv => { kv.put(seen, 'seen'); kv.put(changed, 'unsynced'); });
+      setFolder('ok'); if (S && S.lastBackup !== today()) { const c = changed; S.lastBackup = today(); touch(); changed = c; }
+    } catch (x) {
+      console.warn(x); if (ran) { changed = true; await write(kv => kv.put(true, 'unsynced')).catch(() => {}); }
+      setFolder(x && x.name === 'NotAllowedError' ? 'pause' : 'error');
+    } finally { autoRun = null; }
   })();
 }
-setInterval(autoBackup, 120000);
-const folderNote = () => folderState === 'pause' ? h`<div class="note red row between"><span>La sauvegarde automatique est en pause : le navigateur attend votre autorisation.</span><button data-a="resumeFolder">Réactiver</button></div>`
-  : folderState === 'error' ? h`<div class="note red row between"><span>La sauvegarde automatique a échoué. Vérifiez que la clé USB ou le disque est branché et n'est pas plein.</span><button data-a="resumeFolder">Réessayer</button></div>` : '';
+async function startFolder() {
+  if (demo) return;
+  await openFolder(true); if (folderState === 'ok') await autoBackup(true);
+}
+setInterval(() => autoBackup(), 60000);
+document.addEventListener('visibilitychange', () => { if (document.hidden) autoBackup(); });
 
 /* ───── Rendez-vous exportés de Doctolib (.ics ou .csv) ───── */
 function parseIcs(t) {
@@ -308,7 +368,7 @@ const P = {
     const rappel = S.patients.filter(p => p.rappel && p.rappel <= t), tom = S.rdvs.filter(r => r.date === addDays(t, 1) && r.patientId && r.statut === 'prevu');
     const old = !S.lastBackup || S.lastBackup < addDays(t, -7);
     return h`<div class="head"><div class="row"><img class="logo" src="${LOGO}" alt="Logo Matteo Lencou" width="76" height="76"><div><h1>Bonjour</h1><div class="muted">${long(t)}</div></div></div><div class="row"><button data-a="newPatient">Nouveau patient</button><button class="p" data-a="newRdv">Nouveau rendez-vous</button></div></div><div class="stack">
-    ${folderNote()}${!demo && old && !folderState && h`<div class="note row between"><span>${S.lastBackup ? `Dernière sauvegarde le ${fr(S.lastBackup)}.` : 'Aucune sauvegarde pour le moment.'} Si cet ordinateur tombe en panne, seule une sauvegarde permet de retrouver vos dossiers.</span><button data-a="backup">Sauvegarder</button></div>`}
+    ${!demo && old && !folderState && h`<div class="note row between"><span>${S.lastBackup ? `Dernière sauvegarde le ${fr(S.lastBackup)}.` : 'Aucune sauvegarde pour le moment.'} Si cet ordinateur tombe en panne, seule une sauvegarde permet de retrouver vos dossiers.</span><button data-a="backup">Sauvegarder</button></div>`}
     <div class="kpis"><div class="card">Rendez-vous aujourd'hui<b>${list.filter(r => r.patientId).length}</b></div><div class="card">Séances ce mois-ci<b>${S.seances.filter(s => s.date.startsWith(m)).length}</b></div><div class="card">Encaissé ce mois-ci<b>${eur(sum(rec, f => f.total))}</b></div><div class="card">À encaisser<b>${eur(sum(due, f => f.total))}</b></div></div>
     <div class="cols"><section class="card"><h2>Aujourd'hui</h2>${list.length ? h`<ul class="list">${list.map(r => h`<li class="row between"><span><b>${r.heure}</b> &nbsp;${r.patientId ? name(by('patients', r.patientId)) : r.titre || 'Indisponible'} <span class="tag ${r.statut === 'honore' ? 'ok' : r.statut === 'absent' ? 'no' : ''}">${STATUTS[r.statut]}</span></span><button data-a="editRdv" data-id="${r.id}">Ouvrir</button></li>`)}</ul>` : h`<p class="muted">Aucun rendez-vous.</p>`}</section>
     <section class="card"><h2>Rappels pour demain</h2>${tom.length ? h`<ul class="list">${tom.map(r => h`<li class="row between"><span><b>${r.heure}</b> &nbsp;${name(by('patients', r.patientId))}</span>${smsLink(r)}</li>`)}</ul>` : h`<p class="muted">Aucun rappel à envoyer.</p>`}</section>
@@ -380,7 +440,7 @@ const P = {
 
   reglages() {
     const s = { ...S.settings, id: '-' }, i = (f, l, t) => inp('settings', s, f, l, t);
-    return h`<div class="head"><h1>Réglages</h1></div><div class="stack"><section class="card"><h2>Sauvegarde automatique</h2>${folderNote()}${demo ? h`<p class="muted">Indisponible dans la démonstration.</p>` : !canFolder() ? h`<p class="muted">Disponible seulement dans Chrome ou Edge sur ordinateur.</p>` : folder ? h`<p>Une copie chiffrée est enregistrée dans « ${folder.name} » toutes les deux minutes en cas de changement, et à chaque verrouillage. Les 30 derniers jours d'utilisation sont conservés.</p><div class="row"><button data-a="pickFolder">Changer de dossier</button><button class="d" data-a="stopFolder">Arrêter</button></div>` : h`<p>Choisissez un dossier une seule fois, de préférence sur une clé USB ou un disque externe. Le logiciel y enregistre ensuite des copies chiffrées tout seul.</p><button class="p" data-a="pickFolder">Choisir le dossier</button>`}</section><section class="card"><h2>Sauvegarde manuelle</h2><p>Le fichier est chiffré avec votre mot de passe. Gardez-le sur un disque ou une clé USB. Il sert aussi à passer à un autre appareil.</p><p class="muted">${S.lastBackup ? `Dernière sauvegarde : ${fr(S.lastBackup)}` : 'Aucune sauvegarde.'}</p><div class="row"><button class="p" data-a="backup" ${demo ? new Raw('disabled') : ''}>Télécharger une sauvegarde</button><button data-a="csvPat">Exporter les patients (CSV, non chiffré)</button></div><p class="small muted" style="margin-top:10px">Pour restaurer : verrouillez le logiciel, puis « Restaurer une sauvegarde ».</p></section>
+    return h`<div class="head"><h1>Réglages</h1></div><div class="stack"><section class="card"><h2>Sauvegarde automatique et deuxième ordinateur</h2>${demo ? h`<p class="muted">Indisponible dans la démonstration.</p>` : !canFolder() ? h`<p class="muted">Disponible seulement dans Chrome ou Edge sur ordinateur.</p>` : folder ? h`<p>Une copie chiffrée est enregistrée dans « ${folder.name} » chaque minute en cas de changement, et à chaque verrouillage. Les 30 derniers jours d'utilisation sont conservés.</p><label style="max-width:320px;margin-bottom:12px">Nom de cet ordinateur<input id="devname" value="${device.nom}" placeholder="Cabinet ou Domicile"></label><p class="muted">Pour changer d'ordinateur : cliquez sur « Verrouiller », attendez le message « La clé est à jour », éjectez la clé, puis branchez-la sur l'autre ordinateur avant d'y ouvrir le logiciel.</p><div class="row"><button data-a="pickFolder">Changer de dossier</button><button class="d" data-a="stopFolder">Arrêter</button></div>` : h`<p>Choisissez un dossier une seule fois, de préférence sur une clé USB ou un disque externe. Le logiciel y enregistre ensuite des copies chiffrées tout seul.</p><button class="p" data-a="pickFolder">Choisir le dossier</button>`}</section><section class="card"><h2>Sauvegarde manuelle</h2><p>Le fichier est chiffré avec votre mot de passe. Gardez-le sur un disque ou une clé USB. Il sert aussi à passer à un autre appareil.</p><p class="muted">${S.lastBackup ? `Dernière sauvegarde : ${fr(S.lastBackup)}` : 'Aucune sauvegarde.'}</p><div class="row"><button class="p" data-a="backup" ${demo ? new Raw('disabled') : ''}>Télécharger une sauvegarde</button><button data-a="csvPat">Exporter les patients (CSV, non chiffré)</button></div><p class="small muted" style="margin-top:10px">Pour restaurer : verrouillez le logiciel, puis « Restaurer une sauvegarde ».</p></section>
     <section class="card"><h2>Mes coordonnées (sur les factures)</h2><div class="grid">${i('nom', 'Nom, avec « EI » si entreprise individuelle')}${i('titre', 'Titre')}${i('adresse', 'Adresse')}${i('cp', 'Code postal')}${i('ville', 'Ville')}${i('tel', 'Téléphone')}${i('email', 'E-mail')}${i('siret', 'SIRET')}${i('rpps', 'N° RPPS / ADELI')}${i('tva', 'Mention de TVA')}${i('prefixe', 'Préfixe des numéros de facture')}${i('premier', 'Premier numéro de l\'année', 'number')}</div><p class="small muted" style="margin-top:10px">Prochaine facture : <span id="nextnum">${nextNumber().numero}</span></p></section>
     <section class="card"><h2>Prestations</h2><div class="stack">${S.types.map(t => h`<div class="row"><input aria-label="Nom" style="flex:3 1 200px;width:auto" value="${t.nom}" ${bind('types', t, 'nom')}><label style="flex:1 1 90px">Durée (min)<input type="number" min="5" value="${t.duree}" ${bind('types', t, 'duree')}></label><label style="flex:1 1 90px">Prix (€)<input inputmode="decimal" value="${plain(t.prix)}" ${bind('types', t, 'prix')}></label><button class="d" data-a="delType" data-id="${t.id}">Supprimer</button></div>`)}<button data-a="addType">Ajouter une prestation</button></div></section>
     <section class="card"><h2>Trames de séance</h2><p class="muted">Textes prêts à compléter, à insérer en un clic pendant une séance.</p>${S.trames.map(t => h`<details style="margin-bottom:10px"><summary>${t.nom}</summary><div class="grid" style="margin:10px 0">${inp('trames', t, 'nom', 'Nom')}${TFIELDS.map(([k, l]) => area('trames', t, k, l))}</div><button class="d" data-a="delTrame" data-id="${t.id}">Supprimer la trame</button></details>`)}<button data-a="addTrame">Ajouter une trame</button></section>
@@ -426,7 +486,7 @@ function render() {
   if (!S) return;
   const [r, ...a] = route(), pg = Object.hasOwn(P, r) ? r : 'accueil', cur = { patient: 'patients', seance: 'patients' }[pg] || pg;
   $('#app').className = 'shell';
-  $('#app').innerHTML = out(h`<nav id="side" aria-label="Menu"><strong>Mon cabinet</strong>${[['accueil', 'Accueil'], ['agenda', 'Agenda'], ['patients', 'Patients'], ['factures', 'Factures'], ['compta', 'Compta'], ['reglages', 'Réglages']].map(([k, t]) => h`<a href="#${k}" ${k === cur ? new Raw('aria-current="page"') : ''}>${t}</a>`)}<button data-a="lock">${demo ? 'Quitter' : 'Verrouiller'}</button></nav><div style="min-width:0"><div class="bar red" id="saveerr" role="alert" hidden></div>${demo && h`<div class="bar">Démonstration avec des patients fictifs. Rien n'est enregistré.</div>`}<main>${P[pg](...a)}</main></div>`);
+  $('#app').innerHTML = out(h`<nav id="side" aria-label="Menu"><strong>Mon cabinet</strong>${[['accueil', 'Accueil'], ['agenda', 'Agenda'], ['patients', 'Patients'], ['factures', 'Factures'], ['compta', 'Compta'], ['reglages', 'Réglages']].map(([k, t]) => h`<a href="#${k}" ${k === cur ? new Raw('aria-current="page"') : ''}>${t}</a>`)}<button data-a="lock">${demo ? 'Quitter' : 'Verrouiller'}</button></nav><div style="min-width:0"><div class="bar red" id="saveerr" role="alert" hidden></div><div id="fbar" role="alert">${folderBar()}</div>${demo && h`<div class="bar">Démonstration avec des patients fictifs. Rien n'est enregistré.</div>`}<main>${P[pg](...a)}</main></div>`);
 }
 let lastHash = '';
 addEventListener('hashchange', () => { closeModal(); render(); if (lastHash !== location.hash) scrollTo(0, 0); lastHash = location.hash; });
@@ -462,7 +522,7 @@ const F = {
   codeOk() { S = pending; pending = null; go('reglages'); enter(); },
   async unlock(d) {
     let k; try { k = await aes(await unwrap(vault.pw, d.a)); } catch { return fail('Mot de passe incorrect.'); }
-    S = migrate(unpack(await decrypt(k, await get('kv', 'state')))); key = k; enter(); await openFolder(true); if (folderState === 'ok') autoBackup(true).then(() => { if (folderState !== 'ok') render(); }); else if (folderState && !$('#dlg').open) render();
+    S = migrate(unpack(await decrypt(k, await get('kv', 'state')))); key = k; changed = await get('kv', 'unsynced') !== false; lockNote = null; enter(); await startFolder();
   },
   async recover(d) {
     const e = checkNew(d); if (e) return fail(e);
@@ -472,13 +532,13 @@ const F = {
   async changePw(d) {
     const e = checkNew(d); if (e) return fail(e);
     let raw; try { raw = await unwrap(vault.pw, d.old); } catch { return fail('Mot de passe actuel incorrect.'); }
-    const v = { ...vault, pw: await wrap(raw, d.a) }; await write(kv => kv.put(v, 'vault')); vault = v; render();
+    const v = { ...vault, pw: await wrap(raw, d.a) }; await write(kv => kv.put(v, 'vault')); vault = v; render(); touch();
     tell('Mot de passe changé', 'Vos anciennes sauvegardes s\'ouvrent toujours avec l\'ancien mot de passe. Faites-en une nouvelle dès maintenant.');
   },
   async restore(d) {
     const b = await readBackup(d.file, d.a), keep = await get('kv', 'folder');
-    await write((kv, fl) => { kv.clear(); fl.clear(); kv.put(b.vault, 'vault'); kv.put(b.state, 'state'); if (keep) kv.put(keep, 'folder'); b.files.forEach(([id, e]) => fl.put(e, id)); });
-    vault = b.vault; key = b.k; S = migrate(b.data); go('accueil'); enter(); await openFolder(true); if (folderState) render();
+    await write((kv, fl) => { kv.clear(); fl.clear(); kv.put(b.vault, 'vault'); kv.put(b.state, 'state'); if (keep) kv.put(keep, 'folder'); kv.put(device, 'device'); kv.put(b.sync ? b.sync.ver : null, 'seen'); kv.put(true, 'unsynced'); b.files.forEach(([id, e]) => fl.put(e, id)); });
+    vault = b.vault; key = b.k; S = migrate(b.data); seen = b.sync ? b.sync.ver : null; changed = true; lockNote = null; go('accueil'); enter(); await startFolder();
   },
   patient(d) {
     const dup = S.patients.find(p => norm(p.nom) === norm(d.nom) && norm(p.prenom) === norm(d.prenom) && (p.naissance || '') === d.naissance);
@@ -565,11 +625,23 @@ const A = {
   demo() { demo = true; S = demoData(); go('accueil'); enter(); },
   async pickFolder() {
     let d; try { d = await window.showDirectoryPicker({ id: 'sauvegardes', mode: 'readwrite' }); } catch (x) { if (x.name === 'AbortError') return; throw x; }
-    await write(kv => kv.put(d, 'folder')); folder = d; folderState = 'ok'; await autoBackup(true); render();
-    if (folderState === 'ok') tell('Sauvegarde automatique activée', `Une sauvegarde chiffrée vient d'être créée dans « ${d.name} ».`);
+    await write(kv => kv.put(d, 'folder')); folder = d; setFolder('ok'); await autoBackup(true);
+    const upd = $('#dlg').open; if (!upd) render(); // la version de la clé vient d'être reprise : garder ce message
+    if (folderState === 'ok' && !upd) tell('Sauvegarde automatique activée', `Une sauvegarde chiffrée est enregistrée dans « ${d.name} ».`);
   },
-  async resumeFolder() { await openFolder(true); if (folderState !== 'pause') await autoBackup(true); render(); },
-  stopFolder() { ask('Arrêter la sauvegarde automatique ?', 'Les fichiers déjà créés sont conservés.', 'Arrêter', async () => { await write(kv => kv.delete('folder')); folder = null; folderState = ''; render(); }); },
+  async resumeFolder() { await startFolder(); },
+  showForeign: () => tell('Dossier d\'un autre espace', 'Pour partager vos données entre deux ordinateurs, le second doit partir des données du premier : verrouillez le logiciel, cliquez sur « Restaurer une sauvegarde » et choisissez « transfert.cabinet » sur la clé. Cela remplace les données de cet ordinateur. Sinon, choisissez un autre dossier dans Réglages.'),
+  showDiverge() { modal(h`<h2>Quelle version garder ?</h2><p>La clé a été modifiée ${where(other)}, alors que cet ordinateur avait aussi des modifications pas encore enregistrées sur la clé. Les deux ne peuvent pas être fusionnées.</p><p>La version écartée est conservée sur la clé, dans un fichier « ecarte-… » que vous pourrez restaurer.</p><div id="err" role="alert"></div><div class="acts"><button data-a="close">Plus tard</button><button data-a="keepMine">Garder cet ordinateur</button><button data-a="takeKey">Reprendre la clé</button></div>`); },
+  async keepMine() {
+    const f = await transferFile(), { head } = await readHead(f); await put(spare(), f);
+    seen = head.sync.ver; other = null; changed = true; await write(kv => { kv.put(seen, 'seen'); kv.put(true, 'unsynced'); }); setFolder('ok'); await autoBackup(true);
+    if (folderState === 'ok') tell('Version de cet ordinateur gardée', 'La clé est à jour. L\'autre version est conservée à côté.');
+  },
+  async takeKey() {
+    await flush(); if (dirty) throw new Error('Enregistrement local impossible.'); await put(spare(), await makeBackup());
+    const f = await transferFile(), { head, pos } = await readHead(f), b = await readBody(f, head, pos, key); await adopt(b); setFolder('ok');
+  },
+  stopFolder() { ask('Arrêter la sauvegarde automatique ?', 'Les fichiers déjà créés sont conservés.', 'Arrêter', async () => { await write(kv => kv.delete('folder')); folder = null; setFolder(''); render(); }); },
   importRdv() { modal(h`<h2>Importer les rendez-vous Doctolib</h2><p>Choisissez le fichier exporté depuis Doctolib (.ics ou .csv). Vous pouvez refaire un import plus tard : les rendez-vous déjà présents ne sont pas ajoutés en double.</p><input type="file" accept=".ics,.csv,.txt,text/calendar,text/csv" data-a="rdvFile" aria-label="Fichier de rendez-vous"><div id="err" role="alert"></div><div class="acts"><button data-a="close">Fermer</button></div>`); },
   restoreScreen: () => lockScreen('restore'), recoverScreen: () => lockScreen('recover'),
   async backup() { const b = await makeBackup(); download(b, `sauvegarde-${today()}.cabinet`); S.lastBackup = today(); touch(); render(); },
@@ -630,6 +702,7 @@ const A = {
   },
   delFile(e) { const f = by('files', e.dataset.id); ask('Supprimer cette pièce jointe ?', f.nom, 'Supprimer', async () => { S.files = S.files.filter(x => x !== f); touch(); await flush(); if (!demo && !dirty) await write((kv, fl) => fl.delete(f.id)); render(); }); }
 };
+const spare = () => `ecarte-${today()}-${hm(new Date().getHours() * 60 + new Date().getMinutes()).replace(':', 'h')}-${uid().slice(0, 4)}.cabinet`;
 const addSeance = (patientId, o) => { const s = { id: uid(), patientId, date: today(), typeId: S.types[0].id, motif: '', evaAvant: '', evaApres: '', anamnese: '', tests: '', traitement: '', conseils: '', suivi: '', points: [], ...o }; S.seances.push(s); return s; };
 
 /* ───── Actions sur changement de valeur ───── */
@@ -669,6 +742,7 @@ document.addEventListener('submit', async e => {
 });
 document.addEventListener('input', e => {
   const t = e.target;
+  if (t.id === 'devname') { device.nom = t.value.trim().slice(0, 40); write(kv => kv.put(device, 'device')); return; }
   if (t.id === 'q') { q = t.value; $('#plist').innerHTML = out(patientList()); return; }
   if (!t.dataset.b || !S) return;
   const [c, id, f] = t.dataset.b.split(':'), o = c === 'settings' ? S.settings : by(c, id); let v = t.value;
@@ -700,7 +774,7 @@ function demoData() {
       const mine = await new Promise((ok, no) => navigator.locks.request('cabinet-osteo', { ifAvailable: true }, l => { ok(!!l); return l && new Promise(() => {}); }).catch(no));
       if (!mine) return lockScreen('blocked');
     }
-    db = await openDb(); vault = await get('kv', 'vault') || null;
+    db = await openDb(); vault = await get('kv', 'vault') || null; await loadDevice();
   } catch { db = null; }
   lockHome();
   if (location.protocol.startsWith('http') && 'serviceWorker' in navigator && db) navigator.serviceWorker.register('sw.js').catch(() => {});
