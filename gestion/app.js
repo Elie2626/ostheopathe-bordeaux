@@ -86,13 +86,21 @@ const initial = () => ({
   v: 1,
   settings: {
     nom: 'Matteo Lencou', titre: 'Ostéopathe D.O.', adresse: '30 avenue Vercingétorix', cp: '33000', ville: 'Bordeaux', tel: '06 75 57 24 88', email: '', siret: '', rpps: '',
-    tva: 'Exonération de TVA, art. 261-4-1° du CGI', debut: 9, fin: 21, prefixe: '', premier: 1, verrou: 15,
+    tva: 'Exonération de TVA, art. 261-4-1° du CGI', debut: 9, fin: 21, prefixe: '', premier: 1, verrou: 15, avis: '', cotis: '', impot: '', objectif: '',
     sms: 'Bonjour {prenom}, petit rappel de votre rendez-vous d\'ostéopathie le {date} à {heure}. En cas d\'empêchement, merci de me prévenir. {praticien}'
   },
   types: [['Consultation au cabinet', 65], ['Consultation à domicile', 75], ['Consultation au Cap Ferret', 90], ['Week-end / férié, cabinet', 80], ['Week-end / férié, domicile', 90], ['Week-end / férié, Cap Ferret', 110]]
     .map(([nom, e]) => ({ id: uid(), nom, duree: 45, prix: e * 100 })),
-  patients: [], rdvs: [], seances: [], factures: [], depenses: [], files: [], lastBackup: null
+  patients: [], rdvs: [], seances: [], factures: [], depenses: [], files: [], lastBackup: null, trames: defaultTrames()
 });
+const TFIELDS = [['anamnese', 'Anamnèse'], ['tests', 'Examen et tests'], ['traitement', 'Traitement réalisé'], ['conseils', 'Conseils, exercices']];
+const defaultTrames = () => [
+  ['Adulte', 'Début et circonstances :\nAggravé par :\nSoulagé par :\nDouleur nocturne :\nTroubles associés :', 'Observation :\nMobilité active et passive :\nTests orthopédiques et neurologiques :', '', ''],
+  ['Nourrisson', 'Terme et poids de naissance :\nAccouchement :\nAlimentation, digestion :\nSommeil, pleurs :\nPréférence de rotation de la tête :\nSuivi médical :', 'Observation :\nTonus, mobilité :\nCrâne :', '', ''],
+  ['Sportif', 'Sport, fréquence, niveau :\nMécanisme de la blessure :\nÉchéance sportive :\nExamens déjà réalisés :', 'Mobilité :\nForce, stabilité :\nTests spécifiques :', '', 'Reprise progressive :']
+].map(([nom, ...v]) => ({ id: uid(), nom, ...Object.fromEntries(TFIELDS.map(([k], i) => [k, v[i]])) }));
+// Complète les données enregistrées par une version plus ancienne du logiciel.
+const migrate = st => { st.settings = { ...initial().settings, ...st.settings }; st.trames ||= defaultTrames(); return st; };
 
 /* ───── Accès aux données ───── */
 const by = (c, id) => S[c].find(x => x.id === id);
@@ -279,7 +287,7 @@ const P = {
     const eva = (k, l) => h`<label>${l}<select ${bind('seances', s, k)}>${opts([['', 'Non évaluée'], ...Array.from({ length: 11 }, (_, i) => [String(i), `${i} / 10`])], s[k])}</select></label>`;
     return h`<p><a href="#patient/${s.patientId}">← ${name(p)}</a></p><div class="head"><div><h1>Séance</h1><div class="muted">${name(p)}, ${age(p.naissance)}. Enregistrement automatique.</div></div><div class="row"><button class="d" data-a="delSeance" data-id="${id}">Supprimer</button>${f ? h`<button data-a="printInvoice" data-id="${f.id}">Facture ${f.numero}</button>` : h`<button class="p" data-a="newInvoice" data-p="${s.patientId}" data-s="${id}">Facturer</button>`}</div></div>
     ${p.alerte && h`<div class="note red" style="margin-bottom:16px"><b>Alerte :</b> ${p.alerte}</div>`}
-    <div class="cols" style="grid-template-columns:repeat(auto-fit,minmax(min(390px,100%),1fr))"><div class="stack"><section class="card"><div class="grid">${inp('seances', s, 'date', 'Date', 'date')}<label>Type<select ${bind('seances', s, 'typeId')}>${opts(S.types.map(t => [t.id, t.nom]), s.typeId)}</select></label><label class="full">Motif de consultation<input value="${s.motif}" ${bind('seances', s, 'motif')}></label>${eva('evaAvant', 'Douleur avant')}${eva('evaApres', 'Douleur après')}${area('seances', s, 'anamnese', 'Anamnèse', 'Début, circonstances, ce qui aggrave ou soulage…')}${area('seances', s, 'tests', 'Examen et tests')}${area('seances', s, 'traitement', 'Traitement réalisé')}${area('seances', s, 'conseils', 'Conseils, exercices')}${area('seances', s, 'suivi', 'Suivi, notes')}</div></section></div>
+    <div class="cols" style="grid-template-columns:repeat(auto-fit,minmax(min(390px,100%),1fr))"><div class="stack"><section class="card">${S.trames.length > 0 && h`<div class="row" style="margin-bottom:14px"><select id="trame" aria-label="Trame" style="flex:1;width:auto">${opts(S.trames.map(t => [t.id, t.nom]))}</select><button data-a="useTrame">Insérer la trame</button></div>`}<div class="grid">${inp('seances', s, 'date', 'Date', 'date')}<label>Type<select ${bind('seances', s, 'typeId')}>${opts(S.types.map(t => [t.id, t.nom]), s.typeId)}</select></label><label class="full">Motif de consultation<input value="${s.motif}" ${bind('seances', s, 'motif')}></label>${eva('evaAvant', 'Douleur avant')}${eva('evaApres', 'Douleur après')}${area('seances', s, 'anamnese', 'Anamnèse', 'Début, circonstances, ce qui aggrave ou soulage…')}${area('seances', s, 'tests', 'Examen et tests')}${area('seances', s, 'traitement', 'Traitement réalisé')}${area('seances', s, 'conseils', 'Conseils, exercices')}${area('seances', s, 'suivi', 'Suivi, notes')}</div></section></div>
     <div class="stack"><section class="card"><h2>Schéma corporel</h2><div class="row"><button data-a="ptype" data-t="douleur" aria-pressed="${pointType === 'douleur'}" class="${pointType === 'douleur' ? 'p' : ''}">● Douleur</button><button data-a="ptype" data-t="restriction" aria-pressed="${pointType !== 'douleur'}" class="${pointType !== 'douleur' ? 'p' : ''}">■ Restriction</button></div><div class="body">${bodySvg(s, true)}</div><p class="small muted">Touchez le corps pour ajouter un repère, touchez un repère pour l'enlever.</p></section>
     ${prev && h`<section class="card"><h2>Séance précédente, ${fr(prev.date)}</h2><p><b>${prev.motif}</b></p><p style="white-space:pre-wrap">${[prev.tests, prev.traitement, prev.conseils].filter(Boolean).join('\n\n')}</p><a href="#seance/${prev.id}">Ouvrir</a></section>`}
     ${(p.antecedents || p.chirurgies || p.traumas || p.traitements) && h`<section class="card"><h2>Terrain</h2><p style="white-space:pre-wrap">${[p.antecedents, p.chirurgies, p.traumas, p.traitements].filter(Boolean).join('\n\n')}</p></section>`}</div></div>`;
@@ -296,7 +304,7 @@ const P = {
     return h`<div class="head"><h1>Comptabilité</h1><div class="row">${yearSelect()}<button data-a="csvRec">Livre des recettes (CSV)</button><button data-a="csvDep">Dépenses (CSV)</button><button class="p" data-a="newDep">Nouvelle dépense</button></div></div><div class="stack">
     <div class="kpis"><div class="card">Recettes<b>${eur(R)}</b></div><div class="card">Dépenses<b>${eur(X)}</b></div><div class="card">Solde<b>${eur(R - X)}</b></div></div>
     <div class="cols"><section class="card scroll"><h2>Par mois</h2><table><thead><tr><th>Mois</th><th class="num">Séances</th><th class="num">Recettes</th><th class="num">Dépenses</th></tr></thead><tbody>${Array.from({ length: 12 }, (_, i) => { const m = `${year}-${p2(i + 1)}`; return h`<tr><td>${long(m + '-01', { month: 'long' })}</td><td class="num">${S.seances.filter(s => s.date.startsWith(m)).length}</td><td class="num">${eur(sum(rec.filter(f => f.paiement.date.startsWith(m)), f => f.total))}</td><td class="num">${eur(sum(dep.filter(d => d.date.startsWith(m)), d => d.montant))}</td></tr>`; })}</tbody></table></section>
-    <div class="stack"><section class="card"><h2>Recettes par mode de paiement</h2><table><tbody>${MODES.map(m => h`<tr><td>${m}</td><td class="num">${eur(sum(rec.filter(f => f.paiement.mode === m), f => f.total))}</td></tr>`)}</tbody></table></section>
+    <div class="stack">${forecast()}<section class="card"><h2>Recettes par mode de paiement</h2><table><tbody>${MODES.map(m => h`<tr><td>${m}</td><td class="num">${eur(sum(rec.filter(f => f.paiement.mode === m), f => f.total))}</td></tr>`)}</tbody></table></section>
     <section class="card scroll"><h2>Dépenses</h2>${dep.length ? h`<table><tbody>${dep.map(d => h`<tr><td>${fr(d.date)}</td><td>${d.libelle}<br><span class="small muted">${d.categorie}</span></td><td class="num">${eur(d.montant)}</td><td><button class="d" data-a="delDep" data-id="${d.id}">Supprimer</button></td></tr>`)}</tbody></table>` : h`<p class="muted">Aucune dépense.</p>`}</section></div></div></div>`;
   },
 
@@ -305,6 +313,8 @@ const P = {
     return h`<div class="head"><h1>Réglages</h1></div><div class="stack"><section class="card"><h2>Sauvegarde</h2><p>Le fichier est chiffré avec votre mot de passe. Gardez-le sur un disque ou une clé USB. Il sert aussi à passer à un autre appareil.</p><p class="muted">${S.lastBackup ? `Dernière sauvegarde : ${fr(S.lastBackup)}` : 'Aucune sauvegarde.'}</p><div class="row"><button class="p" data-a="backup" ${demo ? new Raw('disabled') : ''}>Télécharger une sauvegarde</button><button data-a="csvPat">Exporter les patients (CSV, non chiffré)</button></div><p class="small muted" style="margin-top:10px">Pour restaurer : verrouillez le logiciel, puis « Restaurer une sauvegarde ».</p></section>
     <section class="card"><h2>Mes coordonnées (sur les factures)</h2><div class="grid">${i('nom', 'Nom, avec « EI » si entreprise individuelle')}${i('titre', 'Titre')}${i('adresse', 'Adresse')}${i('cp', 'Code postal')}${i('ville', 'Ville')}${i('tel', 'Téléphone')}${i('email', 'E-mail')}${i('siret', 'SIRET')}${i('rpps', 'N° RPPS / ADELI')}${i('tva', 'Mention de TVA')}${i('prefixe', 'Préfixe des numéros de facture')}${i('premier', 'Premier numéro de l\'année', 'number')}</div><p class="small muted" style="margin-top:10px">Prochaine facture : <span id="nextnum">${nextNumber().numero}</span></p></section>
     <section class="card"><h2>Prestations</h2><div class="stack">${S.types.map(t => h`<div class="row"><input aria-label="Nom" style="flex:3 1 200px;width:auto" value="${t.nom}" ${bind('types', t, 'nom')}><label style="flex:1 1 90px">Durée (min)<input type="number" min="5" value="${t.duree}" ${bind('types', t, 'duree')}></label><label style="flex:1 1 90px">Prix (€)<input inputmode="decimal" value="${plain(t.prix)}" ${bind('types', t, 'prix')}></label><button class="d" data-a="delType" data-id="${t.id}">Supprimer</button></div>`)}<button data-a="addType">Ajouter une prestation</button></div></section>
+    <section class="card"><h2>Trames de séance</h2><p class="muted">Textes prêts à compléter, à insérer en un clic pendant une séance.</p>${S.trames.map(t => h`<details style="margin-bottom:10px"><summary>${t.nom}</summary><div class="grid" style="margin:10px 0">${inp('trames', t, 'nom', 'Nom')}${TFIELDS.map(([k, l]) => area('trames', t, k, l))}</div><button class="d" data-a="delTrame" data-id="${t.id}">Supprimer la trame</button></details>`)}<button data-a="addTrame">Ajouter une trame</button></section>
+    <section class="card"><h2>Revenu net et avis</h2><div class="grid">${i('cotis', 'Cotisations sociales (% des recettes)')}${i('impot', 'Impôt (% des recettes)')}${i('objectif', 'Objectif net par mois (€)')}${i('avis', 'Lien pour laisser un avis (https://…)', 'url')}</div><p class="small muted" style="margin-top:8px">Vos taux figurent sur votre compte Urssaf, ou demandez-les à votre comptable. Le lien d'avis est ajouté à l'e-mail de facture ; laissez-le vide pour ne rien demander.</p></section>
     <section class="card"><h2>Agenda et rappels</h2><div class="grid">${i('debut', 'Début de journée (heure)', 'number')}${i('fin', 'Fin de journée (heure)', 'number')}${i('verrou', 'Verrouillage après (minutes)', 'number')}<label class="full">Message de rappel<textarea ${bind('settings', s, 'sms')}>${s.sms}</textarea></label></div><p class="small muted" style="margin-top:8px">Mots remplacés automatiquement : {prenom}, {date}, {heure}, {praticien}.</p></section>
     ${!demo && h`<section class="card"><h2>Changer le mot de passe</h2><form data-f="changePw" class="grid"><label>Mot de passe actuel<input type="password" name="old" autocomplete="current-password" required></label><label>Nouveau<input type="password" name="a" autocomplete="new-password" required></label><label>Confirmer<input type="password" name="b" autocomplete="new-password" required></label><div class="full"><div id="err" role="alert"></div><button>Changer</button></div></form></section>`}</div>`;
   }
@@ -317,11 +327,29 @@ function patientList() {
   const lastS = new Map(); S.seances.forEach(s => { if (s.date > (lastS.get(s.patientId) || '')) lastS.set(s.patientId, s.date); });
   return h`<div class="card scroll"><table><thead><tr><th>Patient</th><th>Âge</th><th>Téléphone</th><th>Dernière séance</th></tr></thead><tbody>${l.slice(0, 200).map(p => h`<tr><td><a href="#patient/${p.id}">${name(p)}</a></td><td>${age(p.naissance)}</td><td>${p.tel}</td><td>${fr(lastS.get(p.id))}</td></tr>`)}</tbody></table></div><p class="small muted" style="margin-top:8px">${l.length} patient(s)${l.length > 200 ? ', les 200 premiers sont affichés' : ''}</p>`;
 }
-const invoiceTable = (l) => h`<div class="scroll"><table><thead><tr><th>Numéro</th><th>Date</th><th>Patient</th><th class="num">Montant</th><th>État</th><th></th></tr></thead><tbody>${l.map(f => h`<tr><td>${f.numero}</td><td>${fr(f.date)}</td><td>${f.client.nom}</td><td class="num">${eur(f.total)}</td><td>${tagF(f)}</td><td><div class="row">${f.type === 'facture' && !f.annulee && !f.paiement && h`<button data-a="pay" data-id="${f.id}">Encaisser</button>`}<button data-a="printInvoice" data-id="${f.id}">PDF</button>${f.type === 'facture' && !f.annulee && h`<button class="d" data-a="cancelInvoice" data-id="${f.id}">Annuler</button>`}</div></td></tr>`)}</tbody></table></div>`;
+const invoiceTable = (l) => h`<div class="scroll"><table><thead><tr><th>Numéro</th><th>Date</th><th>Patient</th><th class="num">Montant</th><th>État</th><th></th></tr></thead><tbody>${l.map(f => h`<tr><td>${f.numero}</td><td>${fr(f.date)}</td><td>${f.client.nom}</td><td class="num">${eur(f.total)}</td><td>${tagF(f)}</td><td><div class="row">${f.type === 'facture' && !f.annulee && !f.paiement && h`<button data-a="pay" data-id="${f.id}">Encaisser</button><button data-a="remind" data-id="${f.id}">Relancer</button>`}<button data-a="printInvoice" data-id="${f.id}">PDF</button>${f.type === 'facture' && !f.annulee && h`<button class="d" data-a="cancelInvoice" data-id="${f.id}">Annuler</button>`}</div></td></tr>`)}</tbody></table></div>`;
+function messageLinks(p, subject, text, hide) {
+  if (!p || !(p.tel || p.email)) return hide ? '' : h`<span class="muted small">Pas de coordonnées</span>`;
+  const t = encodeURIComponent(text);
+  return h`<span class="row">${p.tel && h`<a class="btn" href="sms:${p.tel.replace(/[^\d+]/g, '')}?&body=${t}">SMS</a>`}${p.email && h`<a class="btn" href="mailto:${encodeURIComponent(p.email)}?subject=${encodeURIComponent(subject)}&body=${t}">E-mail</a>`}</span>`;
+}
 function smsLink(r) {
-  const p = by('patients', r.patientId); if (!p || !(p.tel || p.email)) return h`<span class="muted small">Pas de coordonnées</span>`;
-  const v = { prenom: p.prenom, date: long(r.date), heure: r.heure.replace(':', 'h'), praticien: S.settings.nom }, t = encodeURIComponent(S.settings.sms.replace(/\{(\w+)\}/g, (m, k) => v[k] ?? m));
-  return h`<span class="row">${p.tel && h`<a class="btn" href="sms:${p.tel.replace(/[^\d+]/g, '')}?&body=${t}">SMS</a>`}${p.email && h`<a class="btn" href="mailto:${encodeURIComponent(p.email)}?subject=${encodeURIComponent('Rappel de votre rendez-vous')}&body=${t}">E-mail</a>`}</span>`;
+  const p = by('patients', r.patientId); if (!p) return '';
+  const v = { prenom: p.prenom, date: long(r.date), heure: r.heure.replace(':', 'h'), praticien: S.settings.nom };
+  return messageLinks(p, 'Rappel de votre rendez-vous', S.settings.sms.replace(/\{(\w+)\}/g, (m, k) => v[k] ?? m));
+}
+const webLink = u => /^https:\/\/\S+$/.test(u.trim()) ? u.trim() : '';
+function invoiceMail(f) {
+  const p = by('patients', f.patientId), a = webLink(S.settings.avis);
+  return `Bonjour ${p ? p.prenom : ''},\n\nVeuillez trouver ci-joint votre facture n° ${f.numero} d'un montant de ${eur(f.total)}.${a ? `\n\nSi vous le souhaitez, vous pouvez laisser un avis ici : ${a}` : ''}\n\nBien à vous,\n${f.emetteur.nom}`;
+}
+const pct = v => { const n = parseFloat(String(v).replace(',', '.')); return n >= 0 && n <= 100 ? n / 100 : 0; };
+function forecast() {
+  const s = S.settings, m = today().slice(0, 7), c = pct(s.cotis), t = pct(s.impot), goal = cents(s.objectif);
+  if (!c) return h`<section class="card"><h2>Ce qu'il vous reste vraiment</h2><p class="muted">Indiquez vos taux de cotisations et d'impôt dans les <a href="#reglages">réglages</a> pour estimer votre revenu net.</p></section>`;
+  const R = sum(S.factures.filter(f => f.paiement && f.paiement.date.startsWith(m)), f => f.total), X = sum(S.depenses.filter(d => d.date.startsWith(m)), d => d.montant), keep = 1 - c - t, price = S.types[0].prix;
+  const line = (l, v) => h`<tr><td>${l}</td><td class="num">${eur(Math.round(v) + 0)}</td></tr>`, need = goal > 0 && keep > 0 && price > 0 ? Math.ceil((goal + X) / keep / price) : 0;
+  return h`<section class="card"><h2>Ce qu'il vous reste vraiment, ${long(today(), { month: 'long' })}</h2><table><tbody>${line('Encaissé', R)}${line('Cotisations à mettre de côté', -R * c)}${line('Impôt à mettre de côté', -R * t)}${line('Dépenses', -X)}</tbody><tfoot>${line('Revenu net estimé', R * keep - X)}</tfoot></table>${need > 0 && h`<p style="margin-top:12px">Pour ${eur(goal)} nets ce mois-ci, il faut environ <b>${need} consultations</b> à ${eur(price)}.</p>`}<p class="small muted" style="margin-top:8px">Estimation avec vos taux appliqués aux recettes (logique micro-entreprise). Au régime réel, demandez à votre comptable.</p></section>`;
 }
 
 function render() {
@@ -364,7 +392,7 @@ const F = {
   codeOk() { S = pending; pending = null; go('reglages'); enter(); },
   async unlock(d) {
     let k; try { k = await aes(await unwrap(vault.pw, d.a)); } catch { return fail('Mot de passe incorrect.'); }
-    S = unpack(await decrypt(k, await get('kv', 'state'))); key = k; enter();
+    S = migrate(unpack(await decrypt(k, await get('kv', 'state')))); key = k; enter();
   },
   async recover(d) {
     const e = checkNew(d); if (e) return fail(e);
@@ -380,7 +408,7 @@ const F = {
   async restore(d) {
     const b = await readBackup(d.file, d.a);
     await write((kv, fl) => { kv.clear(); fl.clear(); kv.put(b.vault, 'vault'); kv.put(b.state, 'state'); b.files.forEach(([id, e]) => fl.put(e, id)); });
-    vault = b.vault; key = b.k; S = b.data; go('accueil'); enter();
+    vault = b.vault; key = b.k; S = migrate(b.data); go('accueil'); enter();
   },
   patient(d) {
     const dup = S.patients.find(p => norm(p.nom) === norm(d.nom) && norm(p.prenom) === norm(d.prenom) && (p.naissance || '') === d.naissance);
@@ -406,7 +434,7 @@ const F = {
     const inv = { id: uid(), type: 'facture', ...nextNumber(), date: today(), acte: d.acte, patientId: p.id, seanceId: f.dataset.s || null, client: { nom: name(p), adresse: adr }, libelle: d.libelle.trim(), total: m, paiement: d.mode ? { mode: d.mode, date: today() } : null,
       emetteur: Object.fromEntries(['nom', 'titre', 'adresse', 'cp', 'ville', 'tel', 'email', 'siret', 'rpps', 'tva'].map(k => [k, s[k]])) };
     S.factures.push(inv); year = inv.annee; touch(); render();
-    modal(h`<h2>Facture ${inv.numero} émise</h2><p>${inv.client.nom}, ${eur(inv.total)}</p><div class="acts"><button data-a="close">Fermer</button><button class="p" data-a="printInvoice" data-id="${inv.id}">Imprimer ou enregistrer en PDF</button></div>`);
+    modal(h`<h2>Facture ${inv.numero} émise</h2><p>${inv.client.nom}, ${eur(inv.total)}</p>${p.email && h`<p class="small muted">Pour l'envoyer : enregistrez d'abord le PDF, puis ouvrez l'e-mail et joignez-le vous-même.</p>`}<div class="acts"><button data-a="close">Fermer</button><button class="p" data-a="printInvoice" data-id="${inv.id}">Imprimer ou enregistrer en PDF</button>${p.email && messageLinks({ email: p.email }, `Votre facture ${inv.numero}`, invoiceMail(inv))}</div>`);
   },
   pay(d, f) { by('factures', f.dataset.id).paiement = { mode: d.mode, date: d.date }; touch(); closeModal(); render(); },
   cancel(d, f) {
@@ -465,6 +493,17 @@ const A = {
   newInvoice(e) { invoiceForm(e.dataset.p, e.dataset.s || ''); },
   printInvoice(e) { printInvoice(by('factures', e.dataset.id)); },
   pay(e) { const f = by('factures', e.dataset.id); modal(h`<h2>Encaisser la facture ${f.numero}</h2><p>${f.client.nom}, ${eur(f.total)}</p><form data-f="pay" data-id="${f.id}"><div class="grid"><label>Mode<select name="mode">${opts(MODES)}</select></label><label>Date<input type="date" name="date" value="${today()}" max="${today()}" required></label></div><div class="acts"><button type="button" data-a="close">Fermer</button><button class="p">Enregistrer le paiement</button></div></form>`); },
+  remind(e) {
+    const f = by('factures', e.dataset.id), p = by('patients', f.patientId), t = `Bonjour ${p ? p.prenom : ''},\n\nSauf erreur de ma part, la facture n° ${f.numero} du ${fr(f.date)}, d'un montant de ${eur(f.total)}, reste à régler. Si le paiement a déjà été fait, merci de ne pas tenir compte de ce message.\n\nBien à vous,\n${S.settings.nom}`;
+    modal(h`<h2>Relancer pour la facture ${f.numero}</h2><p style="white-space:pre-wrap">${t}</p><div class="acts"><button data-a="close">Fermer</button>${messageLinks(p, `Facture ${f.numero} à régler`, t)}</div>`);
+  },
+  useTrame() {
+    const t = by('trames', $('#trame').value), s = by('seances', route()[1]); if (!t || !s) return;
+    for (const [k] of TFIELDS) if (t[k] && !(s[k] || '').includes(t[k])) s[k] = [s[k], t[k]].filter(Boolean).join('\n\n');
+    touch(); render();
+  },
+  addTrame() { S.trames.push({ id: uid(), nom: 'Nouvelle trame', anamnese: '', tests: '', traitement: '', conseils: '' }); touch(); render(); },
+  delTrame(e) { const t = by('trames', e.dataset.id); ask('Supprimer cette trame ?', t.nom, 'Supprimer', () => { S.trames = S.trames.filter(x => x !== t); touch(); render(); }); },
   cancelInvoice(e) { const f = by('factures', e.dataset.id); modal(h`<h2>Annuler la facture ${f.numero} ?</h2><p>Un avoir de ${eur(-f.total)} sera émis. La facture reste visible, comme la comptabilité l'exige.</p><form data-f="cancel" data-id="${f.id}">${f.paiement && h`<label>Remboursement par<select name="mode">${opts(MODES, f.paiement.mode)}</select></label>`}<div class="acts"><button type="button" data-a="close">Retour</button><button class="d">Émettre l'avoir</button></div></form>`); },
   newDep() { modal(h`<h2>Nouvelle dépense</h2><form data-f="depense"><div class="grid"><label>Date<input type="date" name="date" value="${today()}" required></label><label>Montant (€)<input name="montant" inputmode="decimal" required></label><label class="full">Libellé<input name="libelle" required></label><label>Catégorie<select name="categorie">${opts(['Loyer et charges', 'Matériel', 'Déplacements', 'Assurances', 'Cotisations sociales', 'Formation', 'Logiciels et télécom', 'Banque', 'Autre'])}</select></label><label>Mode<select name="mode">${opts([...MODES, 'Prélèvement'])}</select></label></div><div id="err" role="alert"></div><div class="acts"><button type="button" data-a="close">Fermer</button><button class="p">Enregistrer</button></div></form>`); },
   delDep(e) { const id = e.dataset.id, d = by('depenses', id); ask('Supprimer cette dépense ?', `${d.libelle}, ${eur(d.montant)}`, 'Supprimer', () => { S.depenses = S.depenses.filter(x => x.id !== id); touch(); render(); }); },
@@ -540,7 +579,7 @@ document.addEventListener('input', e => {
 
 /* ───── Données fictives ───── */
 function demoData() {
-  const s = initial(), t = today(); S = s; s.settings.siret = '000 000 000 00000'; s.settings.rpps = '00000000000';
+  const s = initial(), t = today(); S = s; s.settings.siret = '000 000 000 00000'; s.settings.rpps = '00000000000'; Object.assign(s.settings, { cotis: '25', impot: '5', objectif: '2500' });
   const ps = [['Exemple', 'Camille', '1988-04-12', 'Enseignement', 'Lombalgies récidivantes', ''], ['Modèle', 'Hugo', '1995-09-30', 'Développement web', 'Entorse cheville droite 2019', ''], ['Fictif', 'Jeanne', '1956-01-22', 'Retraite', 'Prothèse de hanche gauche 2021', 'Ostéoporose : pas de technique structurelle'], ['Essai', 'Léo', addDays(t, -75), '', '', '']]
     .map(([nom, prenom, naissance, profession, antecedents, alerte], i) => newPatient({ nom, prenom, naissance, profession, antecedents, alerte, tel: `06 00 00 00 0${i + 1}`, ville: 'Bordeaux', cp: '33000' }));
   ps[1].rappel = t;
