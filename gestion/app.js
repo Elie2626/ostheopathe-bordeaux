@@ -66,7 +66,7 @@ const pack = o => new TextEncoder().encode(JSON.stringify(o));
 const unpack = b => JSON.parse(new TextDecoder().decode(b));
 
 let dirty = false, timer = 0, chain = Promise.resolve();
-function touch() { dirty = true; clearTimeout(timer); timer = setTimeout(flush, 400); }
+function touch() { dirty = true; changed = true; clearTimeout(timer); timer = setTimeout(flush, 400); }
 function flush() {
   clearTimeout(timer);
   chain = chain.then(async () => {
@@ -152,7 +152,7 @@ function lockScreen(mode, extra = {}) {
 const lockHome = () => lockScreen(!db ? 'nostore' : vault ? 'unlock' : 'create');
 async function lock() {
   if (demo) { demo = false; S = null; closeModal(); return lockHome(); }
-  await flush();
+  await autoBackup(); await flush();
   if (dirty) return; // enregistrement en échec : ne pas perdre la saisie
   S = null; key = null; closeModal(); $('#print').innerHTML = ''; $('#dlg').innerHTML = ''; lockHome();
 }
@@ -196,6 +196,75 @@ function download(blob, n) { const a = document.createElement('a'); a.href = URL
 const csvCell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(,\d+)?$/.test(s)) s = "'" + s; return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const csv = (rows, n) => download(new Blob(['\ufeff' + rows.map(r => r.map(csvCell).join(';')).join('\r\n')], { type: 'text/csv' }), n);
 
+/* ───── Sauvegarde automatique dans un dossier choisi (Chrome, Edge) ───── */
+let changed = false, folder = null, folderState = '', autoRun = null;
+const canFolder = () => typeof window.showDirectoryPicker === 'function';
+async function openFolder(askUser) {
+  if (demo) return;
+  folder = await get('kv', 'folder') || null; if (!folder) { folderState = ''; return; }
+  const o = { mode: 'readwrite' }; let p = 'prompt';
+  try { p = await folder.queryPermission(o); if (p !== 'granted' && askUser) p = await folder.requestPermission(o); } catch { p = 'prompt'; }
+  folderState = p === 'granted' ? 'ok' : 'pause';
+}
+function autoBackup(force) {
+  if (autoRun) return autoRun;
+  if (demo || !S || !folder || folderState === 'pause' || (!changed && !force)) return Promise.resolve();
+  return autoRun = (async () => {
+    changed = false;
+    try {
+      const f = await folder.getFileHandle(`auto-${today()}.cabinet`, { create: true }), w = await f.createWritable();
+      try { await w.write(await makeBackup()); await w.close(); } catch (x) { await w.abort().catch(() => {}); throw x; } // l'ancien fichier reste intact
+      const old = []; for await (const n of folder.keys()) if (/^auto-\d{4}-\d\d-\d\d\.cabinet$/.test(n)) old.push(n);
+      for (const n of old.sort().slice(0, -30)) await folder.removeEntry(n);
+      folderState = 'ok'; if (S && S.lastBackup !== today()) { const c = changed; S.lastBackup = today(); touch(); changed = c; }
+    } catch (x) { console.warn(x); changed = true; folderState = x && x.name === 'NotAllowedError' ? 'pause' : 'error'; }
+    finally { autoRun = null; }
+  })();
+}
+setInterval(autoBackup, 120000);
+const folderNote = () => folderState === 'pause' ? h`<div class="note red row between"><span>La sauvegarde automatique est en pause : le navigateur attend votre autorisation.</span><button data-a="resumeFolder">Réactiver</button></div>`
+  : folderState === 'error' ? h`<div class="note red row between"><span>La sauvegarde automatique a échoué. Vérifiez que la clé USB ou le disque est branché et n'est pas plein.</span><button data-a="resumeFolder">Réessayer</button></div>` : '';
+
+/* ───── Rendez-vous exportés de Doctolib (.ics ou .csv) ───── */
+function parseIcs(t) {
+  const un = v => v.replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1').trim(), list = [];
+  const time = (v, param) => {
+    const m = v.match(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)?(Z?)/); if (!m) return null; // journée entière : ignorée
+    return m[7] ? new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5])) : new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]);
+  };
+  for (const block of t.replace(/\r?\n[ \t]/g, '').split(/BEGIN:VEVENT/i).slice(1)) {
+    const e = {}; for (const l of block.split(/END:VEVENT/i)[0].split(/\r?\n/)) { const m = l.match(/^([A-Z-]+)((?:;[^:"]*(?:"[^"]*")?)*):(.*)$/i); if (m && !(m[1].toUpperCase() in e)) e[m[1].toUpperCase()] = m[3]; }
+    const a = e.DTSTART && time(e.DTSTART), b = e.DTEND && time(e.DTEND), du = (e.DURATION || '').match(/^PT(?:(\d+)H)?(?:(\d+)M)?/); if (!a) continue;
+    const duree = b ? Math.round((b - a) / 60000) : du ? (du[1] || 0) * 60 + +(du[2] || 0) : 45, titre = un(e.SUMMARY || '');
+    list.push({ date: iso(a), heure: hm(a.getHours() * 60 + a.getMinutes()), duree: duree > 0 && duree <= 1440 ? duree : 45, titre, ext: e.UID ? 'ics|' + e.UID + '|' + (e['RECURRENCE-ID'] || '') : '', annule: /CANCEL/i.test(e.STATUS || '') });
+  }
+  return list;
+}
+const toDate = v => { const x = v.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})/), y = v.match(/^\d{4}-\d{2}-\d{2}/), d = x ? `${x[3]}-${p2(x[2])}-${p2(x[1])}` : y ? y[0] : ''; return d && !isNaN(D(d)) && iso(D(d)) === d ? d : ''; };
+function importRdvs(list) {
+  let add = 0, upd = 0, same = 0, loose = 0;
+  for (const r of list) {
+    let p = r.patient || null;
+    if (!p && r.titre) { const w = norm(r.titre).split(/[^a-z0-9'-]+/), has = x => x && norm(x).split(/\s+/).every(y => w.includes(y)), c = S.patients.filter(x => has(x.nom) && has(x.prenom)); if (c.length === 1) p = c[0]; }
+    const ext = r.ext || ['rdv', r.date, r.heure, norm(r.titre)].join('|'), old = S.rdvs.find(x => x.ext === ext) || S.rdvs.find(x => p && x.patientId === p.id && x.date === r.date && x.heure === r.heure);
+    if (old) {
+      const o = { date: r.date, heure: r.heure, duree: r.duree, statut: r.annule && old.statut === 'prevu' ? 'annule' : old.statut, patientId: old.patientId || (p ? p.id : null) };
+      if (Object.keys(o).some(k => o[k] !== old[k])) { Object.assign(old, o); upd++; } else same++; old.ext = ext; continue;
+    }
+    if (r.annule) continue;
+    S.rdvs.push({ id: uid(), ext, date: r.date, heure: r.heure, duree: r.duree, titre: p ? '' : r.titre, patientId: p ? p.id : null, typeId: S.types[0].id, statut: 'prevu' }); add++; if (!p) loose++;
+  }
+  if (add || upd) touch(); render();
+  tell('Rendez-vous importés', `${add} ajouté(s), ${upd} mis à jour, ${same} inchangé(s).${loose ? ` ${loose} sans dossier correspondant : ils apparaissent en gris, ouvrez-les pour choisir le patient.` : ''} Un rendez-vous supprimé dans Doctolib n'est pas retiré ici.`);
+}
+const RFIELDS = [['date', 'Date', /date(?!.*(naiss|creat|crea))|debut|start|jour/], ['heure', 'Heure', /heure|time/], ['duree', 'Durée (min)', /duree|duration/], ['nom', 'Nom du patient', /^(nom|last ?name|patient)/], ['prenom', 'Prénom', /prenom|first ?name/], ['naissance', 'Date de naissance', /naissance|birth/], ['tel', 'Téléphone', /portable|mobile|tel|phone/], ['email', 'E-mail', /mail/], ['statut', 'État', /statut|etat|status/]];
+const readText = async f => { const b = await f.arrayBuffer(); try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('windows-1252').decode(b); } };
+function csvForm(fields, form) {
+  const H = csvRows[0], used = new Set(), cols = H.map((x, i) => [String(i), x || `Colonne ${i + 1}`]);
+  const rows = fields.map(([k, l, re]) => { const i = H.findIndex((x, i) => !used.has(i) && re.test(norm(x))); if (i >= 0) used.add(i); return h`<label>${l}<select name="${k}">${opts([['', 'Ignorer'], ...cols], i < 0 ? '' : String(i))}</select></label>`; });
+  modal(h`<h2>Vérifiez les colonnes</h2><p>${csvRows.length - 1} ligne(s) trouvée(s). Exemple : ${csvRows[1].filter(Boolean).slice(0, 4).join(', ')}</p><form data-f="${form}"><div class="grid">${rows}</div><div id="err" role="alert"></div><div class="acts"><button type="button" data-a="close">Fermer</button><button class="p">Importer</button></div></form>`);
+}
+
 /* ───── Impression / PDF ───── */
 function printDoc(title, content) {
   $('#print').innerHTML = out(content);
@@ -238,7 +307,7 @@ const P = {
     const rappel = S.patients.filter(p => p.rappel && p.rappel <= t), tom = S.rdvs.filter(r => r.date === addDays(t, 1) && r.patientId && r.statut === 'prevu');
     const old = !S.lastBackup || S.lastBackup < addDays(t, -7);
     return h`<div class="head"><div><h1>Bonjour</h1><div class="muted">${long(t)}</div></div><div class="row"><button data-a="newPatient">Nouveau patient</button><button class="p" data-a="newRdv">Nouveau rendez-vous</button></div></div><div class="stack">
-    ${!demo && old && h`<div class="note row between"><span>${S.lastBackup ? `Dernière sauvegarde le ${fr(S.lastBackup)}.` : 'Aucune sauvegarde pour le moment.'} Si cet ordinateur tombe en panne, seule une sauvegarde permet de retrouver vos dossiers.</span><button data-a="backup">Sauvegarder</button></div>`}
+    ${folderNote()}${!demo && old && !folderState && h`<div class="note row between"><span>${S.lastBackup ? `Dernière sauvegarde le ${fr(S.lastBackup)}.` : 'Aucune sauvegarde pour le moment.'} Si cet ordinateur tombe en panne, seule une sauvegarde permet de retrouver vos dossiers.</span><button data-a="backup">Sauvegarder</button></div>`}
     <div class="kpis"><div class="card">Rendez-vous aujourd'hui<b>${list.filter(r => r.patientId).length}</b></div><div class="card">Séances ce mois-ci<b>${S.seances.filter(s => s.date.startsWith(m)).length}</b></div><div class="card">Encaissé ce mois-ci<b>${eur(sum(rec, f => f.total))}</b></div><div class="card">À encaisser<b>${eur(sum(due, f => f.total))}</b></div></div>
     <div class="cols"><section class="card"><h2>Aujourd'hui</h2>${list.length ? h`<ul class="list">${list.map(r => h`<li class="row between"><span><b>${r.heure}</b> &nbsp;${r.patientId ? name(by('patients', r.patientId)) : r.titre || 'Indisponible'} <span class="tag ${r.statut === 'honore' ? 'ok' : r.statut === 'absent' ? 'no' : ''}">${STATUTS[r.statut]}</span></span><button data-a="editRdv" data-id="${r.id}">Ouvrir</button></li>`)}</ul>` : h`<p class="muted">Aucun rendez-vous.</p>`}</section>
     <section class="card"><h2>Rappels pour demain</h2>${tom.length ? h`<ul class="list">${tom.map(r => h`<li class="row between"><span><b>${r.heure}</b> &nbsp;${name(by('patients', r.patientId))}</span>${smsLink(r)}</li>`)}</ul>` : h`<p class="muted">Aucun rappel à envoyer.</p>`}</section>
@@ -255,7 +324,7 @@ const P = {
       l.forEach(r => { const s = mins(r.heure); if (s >= end) close(); let i = lanes.findIndex(e => e <= s); if (i < 0) i = lanes.length; lanes[i] = s + r.duree; pos.set(r, { i }); group.push(r); end = Math.max(...lanes); }); close();
       return h`<div class="day" data-a="slot" data-d="${d}" data-h="${a}" style="height:${(b - a) * 60}px">${l.map(r => { const { i, n } = pos.get(r); return h`<button class="ev ${r.patientId ? r.statut : 'bloc'}" data-a="editRdv" data-id="${r.id}" style="top:${mins(r.heure) - a * 60}px;height:${Math.max(r.duree, 20)}px;left:${i / n * 100}%;width:${100 / n}%"><b>${r.heure}</b> ${r.patientId ? name(by('patients', r.patientId)) : r.titre || 'Indisponible'}</button>`; })}</div>`;
     };
-    return h`<div class="head"><h1>Agenda</h1><div class="row"><button data-a="move" data-n="${-n}" aria-label="Précédent">←</button><button data-a="toToday">Aujourd'hui</button><button data-a="move" data-n="${n}" aria-label="Suivant">→</button><input type="date" data-a="pickDay" value="${day}" aria-label="Aller à une date" style="width:160px"><button class="p" data-a="newRdv">Nouveau rendez-vous</button></div></div>
+    return h`<div class="head"><h1>Agenda</h1><div class="row"><button data-a="move" data-n="${-n}" aria-label="Précédent">←</button><button data-a="toToday">Aujourd'hui</button><button data-a="move" data-n="${n}" aria-label="Suivant">→</button><input type="date" data-a="pickDay" value="${day}" aria-label="Aller à une date" style="width:160px"><button data-a="importRdv">Importer de Doctolib</button><button class="p" data-a="newRdv">Nouveau rendez-vous</button></div></div>
     <div class="ag" style="grid-template-columns:48px repeat(${n},minmax(0,1fr))"><div></div>${days.map(d => h`<div class="dh ${d === today() ? 'now' : ''}">${long(d, { weekday: 'short', day: 'numeric', month: 'short' })}</div>`)}
     <div class="hrs">${Array.from({ length: b - a }, (_, i) => h`<span style="top:${i * 60}px">${a + i} h</span>`)}</div>${days.map(col)}</div><p class="small muted" style="margin-top:10px">Cliquez sur un créneau libre pour ajouter un rendez-vous.</p>`;
   },
@@ -310,7 +379,7 @@ const P = {
 
   reglages() {
     const s = { ...S.settings, id: '-' }, i = (f, l, t) => inp('settings', s, f, l, t);
-    return h`<div class="head"><h1>Réglages</h1></div><div class="stack"><section class="card"><h2>Sauvegarde</h2><p>Le fichier est chiffré avec votre mot de passe. Gardez-le sur un disque ou une clé USB. Il sert aussi à passer à un autre appareil.</p><p class="muted">${S.lastBackup ? `Dernière sauvegarde : ${fr(S.lastBackup)}` : 'Aucune sauvegarde.'}</p><div class="row"><button class="p" data-a="backup" ${demo ? new Raw('disabled') : ''}>Télécharger une sauvegarde</button><button data-a="csvPat">Exporter les patients (CSV, non chiffré)</button></div><p class="small muted" style="margin-top:10px">Pour restaurer : verrouillez le logiciel, puis « Restaurer une sauvegarde ».</p></section>
+    return h`<div class="head"><h1>Réglages</h1></div><div class="stack"><section class="card"><h2>Sauvegarde automatique</h2>${folderNote()}${demo ? h`<p class="muted">Indisponible dans la démonstration.</p>` : !canFolder() ? h`<p class="muted">Disponible seulement dans Chrome ou Edge sur ordinateur.</p>` : folder ? h`<p>Une copie chiffrée est enregistrée dans « ${folder.name} » toutes les deux minutes en cas de changement, et à chaque verrouillage. Les 30 derniers jours d'utilisation sont conservés.</p><div class="row"><button data-a="pickFolder">Changer de dossier</button><button class="d" data-a="stopFolder">Arrêter</button></div>` : h`<p>Choisissez un dossier une seule fois, de préférence sur une clé USB ou un disque externe. Le logiciel y enregistre ensuite des copies chiffrées tout seul.</p><button class="p" data-a="pickFolder">Choisir le dossier</button>`}</section><section class="card"><h2>Sauvegarde manuelle</h2><p>Le fichier est chiffré avec votre mot de passe. Gardez-le sur un disque ou une clé USB. Il sert aussi à passer à un autre appareil.</p><p class="muted">${S.lastBackup ? `Dernière sauvegarde : ${fr(S.lastBackup)}` : 'Aucune sauvegarde.'}</p><div class="row"><button class="p" data-a="backup" ${demo ? new Raw('disabled') : ''}>Télécharger une sauvegarde</button><button data-a="csvPat">Exporter les patients (CSV, non chiffré)</button></div><p class="small muted" style="margin-top:10px">Pour restaurer : verrouillez le logiciel, puis « Restaurer une sauvegarde ».</p></section>
     <section class="card"><h2>Mes coordonnées (sur les factures)</h2><div class="grid">${i('nom', 'Nom, avec « EI » si entreprise individuelle')}${i('titre', 'Titre')}${i('adresse', 'Adresse')}${i('cp', 'Code postal')}${i('ville', 'Ville')}${i('tel', 'Téléphone')}${i('email', 'E-mail')}${i('siret', 'SIRET')}${i('rpps', 'N° RPPS / ADELI')}${i('tva', 'Mention de TVA')}${i('prefixe', 'Préfixe des numéros de facture')}${i('premier', 'Premier numéro de l\'année', 'number')}</div><p class="small muted" style="margin-top:10px">Prochaine facture : <span id="nextnum">${nextNumber().numero}</span></p></section>
     <section class="card"><h2>Prestations</h2><div class="stack">${S.types.map(t => h`<div class="row"><input aria-label="Nom" style="flex:3 1 200px;width:auto" value="${t.nom}" ${bind('types', t, 'nom')}><label style="flex:1 1 90px">Durée (min)<input type="number" min="5" value="${t.duree}" ${bind('types', t, 'duree')}></label><label style="flex:1 1 90px">Prix (€)<input inputmode="decimal" value="${plain(t.prix)}" ${bind('types', t, 'prix')}></label><button class="d" data-a="delType" data-id="${t.id}">Supprimer</button></div>`)}<button data-a="addType">Ajouter une prestation</button></div></section>
     <section class="card"><h2>Trames de séance</h2><p class="muted">Textes prêts à compléter, à insérer en un clic pendant une séance.</p>${S.trames.map(t => h`<details style="margin-bottom:10px"><summary>${t.nom}</summary><div class="grid" style="margin:10px 0">${inp('trames', t, 'nom', 'Nom')}${TFIELDS.map(([k, l]) => area('trames', t, k, l))}</div><button class="d" data-a="delTrame" data-id="${t.id}">Supprimer la trame</button></details>`)}<button data-a="addTrame">Ajouter une trame</button></section>
@@ -392,7 +461,7 @@ const F = {
   codeOk() { S = pending; pending = null; go('reglages'); enter(); },
   async unlock(d) {
     let k; try { k = await aes(await unwrap(vault.pw, d.a)); } catch { return fail('Mot de passe incorrect.'); }
-    S = migrate(unpack(await decrypt(k, await get('kv', 'state')))); key = k; enter();
+    S = migrate(unpack(await decrypt(k, await get('kv', 'state')))); key = k; enter(); await openFolder(true); if (folderState === 'ok') autoBackup(true).then(() => { if (folderState !== 'ok') render(); }); else if (folderState && !$('#dlg').open) render();
   },
   async recover(d) {
     const e = checkNew(d); if (e) return fail(e);
@@ -406,9 +475,9 @@ const F = {
     tell('Mot de passe changé', 'Vos anciennes sauvegardes s\'ouvrent toujours avec l\'ancien mot de passe. Faites-en une nouvelle dès maintenant.');
   },
   async restore(d) {
-    const b = await readBackup(d.file, d.a);
-    await write((kv, fl) => { kv.clear(); fl.clear(); kv.put(b.vault, 'vault'); kv.put(b.state, 'state'); b.files.forEach(([id, e]) => fl.put(e, id)); });
-    vault = b.vault; key = b.k; S = migrate(b.data); go('accueil'); enter();
+    const b = await readBackup(d.file, d.a), keep = await get('kv', 'folder');
+    await write((kv, fl) => { kv.clear(); fl.clear(); kv.put(b.vault, 'vault'); kv.put(b.state, 'state'); if (keep) kv.put(keep, 'folder'); b.files.forEach(([id, e]) => fl.put(e, id)); });
+    vault = b.vault; key = b.k; S = migrate(b.data); go('accueil'); enter(); await openFolder(true); if (folderState) render();
   },
   patient(d) {
     const dup = S.patients.find(p => norm(p.nom) === norm(d.nom) && norm(p.prenom) === norm(d.prenom) && (p.naissance || '') === d.naissance);
@@ -450,13 +519,33 @@ const F = {
     for (const r of csvRows.slice(1)) {
       const o = {}; for (const [k] of FIELDS) if (d[k] !== '') o[k] = (r[+d[k]] || '').trim();
       if (!o.nom) { skip++; continue; }
-      if (o.naissance) { const x = o.naissance.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})/), y = o.naissance.match(/^\d{4}-\d{2}-\d{2}/), v = x ? `${x[3]}-${p2(x[2])}-${p2(x[1])}` : y ? y[0] : ''; const ok = v && !isNaN(D(v)) && iso(D(v)) === v; if (!ok) o.notes = [o.notes, `Date de naissance à vérifier : ${o.naissance}`].filter(Boolean).join('\n'); o.naissance = ok ? v : ''; }
+      if (o.naissance) { const v = toDate(o.naissance), ok = !!v; if (!ok) o.notes = [o.notes, `Date de naissance à vérifier : ${o.naissance}`].filter(Boolean).join('\n'); o.naissance = ok ? v : ''; }
       if (o.sexe) o.sexe = /^(f|mme|mlle|w)/i.test(o.sexe) ? 'F' : /^(m|h)/i.test(o.sexe) ? 'M' : '';
       const k = [norm(o.nom), norm(o.prenom), o.naissance || ''].join('|'); if (seen.has(k)) { skip++; continue; }
       seen.add(k); newPatient(o); n++;
     }
     csvRows = null; touch(); render(); tell('Import terminé', `${n} patient(s) ajouté(s), ${skip} ligne(s) ignorée(s) (déjà présentes ou sans nom).`);
   }
+};
+F.rdvMap = d => {
+  if (d.date === '' || d.nom === '') return fail('Indiquez au moins les colonnes de la date et du nom.');
+  const l = []; let bad = 0;
+  for (const r of csvRows.slice(1)) {
+    const g = k => d[k] === '' ? '' : (r[+d[k]] || '').trim(), date = toDate(g('date')), m = (d.heure === '' ? g('date').replace(/^\S+/, '') : g('heure')).match(/(\d{1,2})\s*[:hH]\s*(\d{2})?/);
+    if (!date || !m || +m[1] > 23 || !g('nom')) { bad++; continue; }
+    l.push({ date, heure: `${p2(m[1])}:${m[2] || '00'}`, duree: Math.min(1440, parseInt(g('duree')) || 45), annule: /annul|cancel/i.test(g('statut')), g });
+  }
+  if (!l.length) return fail('Aucune ligne utilisable : vérifiez les colonnes de date et d\'heure.');
+  for (const r of l) {
+    const nom = r.g('nom'), prenom = r.g('prenom'), nais = toDate(r.g('naissance'));
+    r.titre = `${nom} ${prenom}`.trim();
+    if (prenom) { // homonymes : la date de naissance départage, sinon on ne choisit pas à la place du praticien
+      const c = S.patients.filter(p => norm(p.nom) === norm(nom) && norm(p.prenom) === norm(prenom) && (!nais || !p.naissance || p.naissance === nais));
+      if (c.length === 1) r.patient = c[0]; else if (!c.length && !r.annule) { r.patient = newPatient({ nom, prenom, naissance: nais, tel: r.g('tel'), email: r.g('email') }); touch(); }
+    }
+    r.ext = ['csv', r.date, r.heure, norm(r.titre)].join('|');
+  }
+  csvRows = null; importRdvs(l); if (bad) $('#dlg p').append(` ${bad} ligne(s) sans date, heure ou nom ont été ignorées.`);
 };
 let pending = null, csvRows = null;
 const FIELDS = [['nom', 'Nom', /^(nom|last ?name|nom de famille|nom.*(usage|patient))/], ['prenom', 'Prénom', /^(prenom|first ?name)/], ['naissance', 'Date de naissance', /naissance|birth|^ddn/], ['sexe', 'Sexe', /sexe|genre|civilite|gender/], ['tel', 'Téléphone', /portable|mobile|tel|phone/], ['email', 'E-mail', /mail|courriel/], ['adresse', 'Adresse', /^(adresse(?!.*mail)|rue|address)/], ['cp', 'Code postal', /postal|^cp|zip/], ['ville', 'Ville', /ville|city|commune/], ['profession', 'Profession', /profession|metier/], ['medecin', 'Médecin traitant', /medecin/], ['antecedents', 'Antécédents', /antecedent/], ['notes', 'Notes', /note|remarque|commentaire/]];
@@ -473,6 +562,14 @@ function parseCsv(t) {
 const A = {
   close: closeModal, yes() { const f = onYes; onYes = null; closeModal(); return f && f(); }, lock, lockHome,
   demo() { demo = true; S = demoData(); go('accueil'); enter(); },
+  async pickFolder() {
+    let d; try { d = await window.showDirectoryPicker({ id: 'sauvegardes', mode: 'readwrite' }); } catch (x) { if (x.name === 'AbortError') return; throw x; }
+    await write(kv => kv.put(d, 'folder')); folder = d; folderState = 'ok'; await autoBackup(true); render();
+    if (folderState === 'ok') tell('Sauvegarde automatique activée', `Une sauvegarde chiffrée vient d'être créée dans « ${d.name} ».`);
+  },
+  async resumeFolder() { await openFolder(true); if (folderState !== 'pause') await autoBackup(true); render(); },
+  stopFolder() { ask('Arrêter la sauvegarde automatique ?', 'Les fichiers déjà créés sont conservés.', 'Arrêter', async () => { await write(kv => kv.delete('folder')); folder = null; folderState = ''; render(); }); },
+  importRdv() { modal(h`<h2>Importer les rendez-vous Doctolib</h2><p>Choisissez le fichier exporté depuis Doctolib (.ics ou .csv). Vous pouvez refaire un import plus tard : les rendez-vous déjà présents ne sont pas ajoutés en double.</p><input type="file" accept=".ics,.csv,.txt,text/calendar,text/csv" data-a="rdvFile" aria-label="Fichier de rendez-vous"><div id="err" role="alert"></div><div class="acts"><button data-a="close">Fermer</button></div>`); },
   restoreScreen: () => lockScreen('restore'), recoverScreen: () => lockScreen('recover'),
   async backup() { const b = await makeBackup(); download(b, `sauvegarde-${today()}.cabinet`); S.lastBackup = today(); touch(); render(); },
   move(e) { day = addDays(day, +e.dataset.n); render(); }, toToday() { day = today(); render(); },
@@ -550,11 +647,14 @@ const C = {
     await flush(); render(); if (big.length) tell('Fichier trop lourd', `${big.join(', ')} dépasse 20 Mo.`);
   },
   async csvFile(e) {
-    const b = await e.files[0].arrayBuffer(); let t; try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { t = new TextDecoder('windows-1252').decode(b); }
-    csvRows = parseCsv(t); if (csvRows.length < 2) return fail('Aucune ligne trouvée. Vérifiez que le fichier est bien au format CSV.');
-    const H = csvRows[0], used = new Set(), cols = H.map((x, i) => [String(i), x || `Colonne ${i + 1}`]);
-    const rows = FIELDS.map(([k, l, re]) => { const i = H.findIndex((x, i) => !used.has(i) && re.test(norm(x))); if (i >= 0) used.add(i); return h`<label>${l}<select name="${k}">${opts([['', 'Ignorer'], ...cols], i < 0 ? '' : String(i))}</select></label>`; });
-    modal(h`<h2>Vérifiez les colonnes</h2><p>${csvRows.length - 1} ligne(s) trouvée(s). Exemple : ${csvRows[1].filter(Boolean).slice(0, 4).join(', ')}</p><form data-f="csvMap"><div class="grid">${rows}</div><div id="err" role="alert"></div><div class="acts"><button type="button" data-a="close">Fermer</button><button class="p">Importer</button></div></form>`);
+    csvRows = parseCsv(await readText(e.files[0])); if (csvRows.length < 2) return fail('Aucune ligne trouvée. Vérifiez que le fichier est bien au format CSV.');
+    csvForm(FIELDS, 'csvMap');
+  },
+  async rdvFile(e) {
+    const t = await readText(e.files[0]);
+    if (/BEGIN:VCALENDAR/i.test(t)) { const l = parseIcs(t); return l.length ? importRdvs(l) : fail('Aucun rendez-vous trouvé dans ce fichier.'); }
+    csvRows = parseCsv(t); if (csvRows.length < 2) return fail('Aucune ligne trouvée. Choisissez un fichier .ics ou .csv.');
+    csvForm(RFIELDS, 'rdvMap');
   }
 };
 
