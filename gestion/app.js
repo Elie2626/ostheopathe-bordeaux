@@ -483,11 +483,16 @@ function forecast() {
   return h`<section class="card"><h2>Ce qu'il vous reste vraiment, ${long(today(), { month: 'long' })}</h2><table><tbody>${line('Encaissé', R)}${line('Cotisations à mettre de côté', -R * c)}${line('Impôt à mettre de côté', -R * t)}${line('Dépenses', -X)}</tbody><tfoot>${line('Revenu net estimé', R * keep - X)}</tfoot></table>${need > 0 && h`<p style="margin-top:12px">Pour ${eur(goal)} nets ce mois-ci, il faut environ <b>${need} consultations</b> à ${eur(price)}.</p>`}<p class="small muted" style="margin-top:8px">Estimation avec vos taux appliqués aux recettes (logique micro-entreprise). Au régime réel, demandez à votre comptable.</p></section>`;
 }
 
+const ICONS = {
+  accueil: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', agenda: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', patients: 'M12 11a4 4 0 100-8 4 4 0 000 8zM4 21c0-4 3.5-7 8-7s8 3 8 7',
+  factures: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', compta: 'M5 20V11M12 20V4M19 20v-6', reglages: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 017 0v3'
+};
+const icon = k => h`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[k]}"/></svg>`;
 function render() {
   if (!S) return;
   const [r, ...a] = route(), pg = Object.hasOwn(P, r) ? r : 'accueil', cur = { patient: 'patients', seance: 'patients' }[pg] || pg;
   $('#app').className = 'shell';
-  $('#app').innerHTML = out(h`<nav id="side" aria-label="Menu"><strong>Mon cabinet</strong>${[['accueil', 'Accueil'], ['agenda', 'Agenda'], ['patients', 'Patients'], ['factures', 'Factures'], ['compta', 'Compta'], ['reglages', 'Réglages']].map(([k, t]) => h`<a href="#${k}" ${k === cur ? new Raw('aria-current="page"') : ''}>${t}</a>`)}<button data-a="lock">${demo ? 'Quitter' : 'Verrouiller'}</button></nav><div style="min-width:0"><div class="bar red" id="saveerr" role="alert" hidden></div><div id="fbar" role="alert">${folderBar()}</div>${demo && h`<div class="bar">Démonstration avec des patients fictifs. Rien n'est enregistré.</div>`}<main>${P[pg](...a)}</main></div>`);
+  $('#app').innerHTML = out(h`<nav id="side" aria-label="Menu"><strong>Mon cabinet</strong>${[['accueil', 'Accueil'], ['agenda', 'Agenda'], ['patients', 'Patients'], ['factures', 'Factures'], ['compta', 'Compta'], ['reglages', 'Réglages']].map(([k, t]) => h`<a href="#${k}" ${k === cur ? new Raw('aria-current="page"') : ''}>${icon(k)}${t}</a>`)}<button data-a="lock">${icon('lock')}${demo ? 'Quitter' : 'Verrouiller'}</button></nav><div style="min-width:0"><div class="bar red" id="saveerr" role="alert" hidden></div><div id="fbar" role="alert">${folderBar()}</div>${demo && h`<div class="bar">Démonstration avec des patients fictifs. Rien n'est enregistré.</div>`}<main>${P[pg](...a)}</main></div>`);
 }
 let lastHash = '';
 addEventListener('hashchange', () => { closeModal(); render(); if (lastHash !== location.hash) scrollTo(0, 0); lastHash = location.hash; });
