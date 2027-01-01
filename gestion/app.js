@@ -136,11 +136,11 @@ function lockScreen(mode, extra = {}) {
     blocked: () => h`<h2>Déjà ouvert</h2><p>Le logiciel est ouvert dans un autre onglet. Fermez-le, puis rechargez cette page : cela évite d'écraser vos données.</p>`,
     nostore: () => h`<h2>Découvrir le logiciel</h2><p>Ce navigateur ou cet aperçu ne permet pas d'enregistrer des données. Vous pouvez essayer la démonstration ; pour un usage réel, ouvrez le logiciel dans Chrome ou Edge.</p><button class="p" data-a="demo">Essayer la démonstration</button>`,
     create: () => h`<h2>Première utilisation</h2><p>Choisissez un mot de passe d'au moins 12 caractères. Il chiffre vos dossiers : personne ne peut le retrouver à votre place.</p>
-      <form data-f="create" class="stack">${pw('a', 'Mot de passe', 'new-password')}${pw('b', 'Confirmer', 'new-password')}<div id="err" role="alert"></div><button class="p">Créer mon espace</button></form>
+      <form data-f="create" class="stack">${pw('a', 'Mot de passe', 'new-password')}${pw('b', 'Confirmer', 'new-password')}${stayBox()}<div id="err" role="alert"></div><button class="p">Créer mon espace</button></form>
       <p class="small" style="margin-top:20px"><button class="link" data-a="demo">Essayer avec des données fictives</button> · <button class="link" data-a="restoreScreen">Restaurer une sauvegarde</button></p>`,
     code: () => h`<h2>Votre code de secours</h2><p>Si vous oubliez votre mot de passe, ce code est le seul moyen d'ouvrir vos dossiers. Notez-le sur papier, rangé hors du cabinet.</p><p class="code">${extra.code.match(/.{4}/g).join('-')}</p>
       <form data-f="codeOk" class="stack"><label class="chk"><input type="checkbox" required>J'ai noté le code en lieu sûr</label><button class="p">Continuer</button></form>`,
-    unlock: () => h`<h2>Cabinet verrouillé</h2>${lockNote && h`<p class="note ${lockNote[0] ? 'good' : 'red'}">${lockNote[1]}</p>`}<form data-f="unlock" class="stack">${pw('a', 'Mot de passe', 'current-password')}<label class="chk"><input type="checkbox" name="stay" ${stayPref ? new Raw('checked') : ''}>Rester connecté quelques minutes, même si je ferme la page</label><p class="small muted">À éviter si d'autres personnes utilisent cet appareil.</p><div id="err" role="alert"></div><button class="p">Ouvrir</button></form>
+    unlock: () => h`<h2>Cabinet verrouillé</h2>${lockNote && h`<p class="note ${lockNote[0] ? 'good' : 'red'}">${lockNote[1]}</p>`}<form data-f="unlock" class="stack">${pw('a', 'Mot de passe', 'current-password')}${stayBox()}<div id="err" role="alert"></div><button class="p">Ouvrir</button></form>
       <p class="small" style="margin-top:20px"><button class="link" data-a="recoverScreen">Mot de passe oublié</button> · <button class="link" data-a="restoreScreen">Restaurer une sauvegarde</button></p>`,
     recover: () => h`<h2>Mot de passe oublié</h2><form data-f="recover" class="stack"><label>Code de secours<input name="code" autocomplete="off" required></label>${pw('a', 'Nouveau mot de passe', 'new-password')}${pw('b', 'Confirmer', 'new-password')}<div id="err" role="alert"></div><div class="row"><button class="p">Réinitialiser</button><button type="button" data-a="lockHome">Retour</button></div></form>`,
     restore: () => h`<h2>Restaurer une sauvegarde</h2><p>Pour installer un deuxième ordinateur, choisissez « transfert.cabinet » sur la clé USB. Le mot de passe demandé est celui utilisé au moment de la sauvegarde.</p><form data-f="restore" class="stack"><label>Fichier .cabinet<input type="file" name="file" required></label>${pw('a', 'Mot de passe de la sauvegarde', 'current-password')}
@@ -167,6 +167,7 @@ async function resumeSession() {
   } catch (x) { console.warn(x); S = null; key = null; stay = false; }
   await write(kv => kv.delete('session')); return false;
 }
+const stayBox = () => h`<label class="chk"><input type="checkbox" name="stay" ${stayPref ? new Raw('checked') : ''}>Rester connecté quelques minutes, même si je ferme la page</label><p class="small muted">À éviter si d'autres personnes utilisent cet appareil.</p>`;
 let lockNote = null;
 async function lock() {
   if (demo) { demo = false; S = null; closeModal(); return lockHome(); }
@@ -539,10 +540,11 @@ const F = {
   async create(d) {
     const e = checkNew(d); if (e) return fail(e);
     const raw = rnd(32), code = newCode(), v = { pw: await wrap(raw, d.a), rec: await wrap(raw, code) }, k = await aes(raw), st = initial();
-    const enc = await encrypt(k, pack(st)); await write(kv => { kv.put(v, 'vault'); kv.put(enc, 'state'); });
+    const enc = await encrypt(k, pack(st)); await write(kv => { kv.put(v, 'vault'); kv.put(enc, 'state'); kv.put(!!d.stay, 'stay'); });
+    stayPref = !!d.stay;
     vault = v; key = k; pending = st; lockScreen('code', { code });
   },
-  codeOk() { S = pending; pending = null; go('reglages'); enter(); },
+  async codeOk() { S = pending; pending = null; stay = stayPref; go('reglages'); enter(); await saveSession(); },
   async unlock(d, f) {
     let k; try { k = await aes(await unwrap(vault.pw, d.a)); } catch { return fail('Mot de passe incorrect.'); }
     S = migrate(unpack(await decrypt(k, await get('kv', 'state')))); key = k; changed = await get('kv', 'unsynced') !== false; lockNote = null; enter();
