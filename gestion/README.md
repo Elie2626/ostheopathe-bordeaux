@@ -10,3 +10,5 @@ Logiciel de gestion pour ostéopathe, sans abonnement ni serveur : agenda, dossi
 - **Deux ordinateurs, à tour de rôle** : la clé USB choisie dans Réglages contient `transfert.cabinet`, repris automatiquement à l'ouverture sur l'autre ordinateur. Installer le second avec « Restaurer une sauvegarde ». Pas d'utilisation simultanée.
 
 Modifier `app.js` ou `app.css`, puis lancer `node gestion/build.mjs` pour régénérer `index.html`.
+
+« Rester connecté » garde la clé de déchiffrement (non exportable) dans le navigateur jusqu'au verrouillage ou à l'expiration. Le mot de passe n'est jamais enregistré. Une session expirée est effacée à l'ouverture suivante.

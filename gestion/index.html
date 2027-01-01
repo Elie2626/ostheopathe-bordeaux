@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!-- Fichier généré par build.mjs : modifier app.js ou app.css -->
 <html lang="fr"><head><meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-YfdMxocImro2J9XJ+tLwmgNdDQB4OODTlyjsaCz/u6U='; style-src 'unsafe-inline'; img-src 'self' blob: data:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Xz2LKR0Y7yu+61SUlSuMsV35/F04wLftP7v9230CEko='; style-src 'unsafe-inline'; img-src 'self' blob: data:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#2e1c0c">
 <title>Gestion du cabinet</title><link rel="icon" href="icone-192.png"><link rel="apple-touch-icon" href="icone-192.png"><link rel="manifest" href="manifest.webmanifest">
@@ -215,7 +215,7 @@ function lockScreen(mode, extra = {}) {
       <p class="small" style="margin-top:20px"><button class="link" data-a="demo">Essayer avec des données fictives</button> · <button class="link" data-a="restoreScreen">Restaurer une sauvegarde</button></p>`,
     code: () => h`<h2>Votre code de secours</h2><p>Si vous oubliez votre mot de passe, ce code est le seul moyen d'ouvrir vos dossiers. Notez-le sur papier, rangé hors du cabinet.</p><p class="code">${extra.code.match(/.{4}/g).join('-')}</p>
       <form data-f="codeOk" class="stack"><label class="chk"><input type="checkbox" required>J'ai noté le code en lieu sûr</label><button class="p">Continuer</button></form>`,
-    unlock: () => h`<h2>Cabinet verrouillé</h2>${lockNote && h`<p class="note ${lockNote[0] ? 'good' : 'red'}">${lockNote[1]}</p>`}<form data-f="unlock" class="stack">${pw('a', 'Mot de passe', 'current-password')}<div id="err" role="alert"></div><button class="p">Ouvrir</button></form>
+    unlock: () => h`<h2>Cabinet verrouillé</h2>${lockNote && h`<p class="note ${lockNote[0] ? 'good' : 'red'}">${lockNote[1]}</p>`}<form data-f="unlock" class="stack">${pw('a', 'Mot de passe', 'current-password')}<label class="chk"><input type="checkbox" name="stay" ${stayPref ? new Raw('checked') : ''}>Rester connecté quelques minutes, même si je ferme la page</label><p class="small muted">À éviter si d'autres personnes utilisent cet appareil.</p><div id="err" role="alert"></div><button class="p">Ouvrir</button></form>
       <p class="small" style="margin-top:20px"><button class="link" data-a="recoverScreen">Mot de passe oublié</button> · <button class="link" data-a="restoreScreen">Restaurer une sauvegarde</button></p>`,
     recover: () => h`<h2>Mot de passe oublié</h2><form data-f="recover" class="stack"><label>Code de secours<input name="code" autocomplete="off" required></label>${pw('a', 'Nouveau mot de passe', 'new-password')}${pw('b', 'Confirmer', 'new-password')}<div id="err" role="alert"></div><div class="row"><button class="p">Réinitialiser</button><button type="button" data-a="lockHome">Retour</button></div></form>`,
     restore: () => h`<h2>Restaurer une sauvegarde</h2><p>Pour installer un deuxième ordinateur, choisissez « transfert.cabinet » sur la clé USB. Le mot de passe demandé est celui utilisé au moment de la sauvegarde.</p><form data-f="restore" class="stack"><label>Fichier .cabinet<input type="file" name="file" required></label>${pw('a', 'Mot de passe de la sauvegarde', 'current-password')}
@@ -226,9 +226,26 @@ function lockScreen(mode, extra = {}) {
   const i = $('#app input'); if (i) i.focus();
 }
 const lockHome = () => lockScreen(!db ? 'nostore' : vault ? 'unlock' : 'create');
+/* Session courte : seule la clé, non exportable, est gardée dans le navigateur, jamais le mot de passe. */
+let stay = false, staySaved = 0, stayPref = false;
+const idle = () => (S && S.settings.verrou || 15) * 60000;
+async function saveSession() {
+  if (!stay || !S || demo || last <= staySaved) return;
+  staySaved = last; const v = { key, until: last + idle(), max: idle() };
+  await write(kv => { if (stay) kv.put(v, 'session'); });
+}
+async function resumeSession() {
+  const v = await get('kv', 'session'); if (!v) return false;
+  const left = v.until - Date.now();
+  if (left > 0 && left <= v.max) try { // un délai trop long signalerait une horloge modifiée
+    S = migrate(unpack(await decrypt(v.key, await get('kv', 'state')))); key = v.key; changed = await get('kv', 'unsynced') !== false; stay = true; enter(); await startFolder(); return true;
+  } catch (x) { console.warn(x); S = null; key = null; stay = false; }
+  await write(kv => kv.delete('session')); return false;
+}
 let lockNote = null;
 async function lock() {
   if (demo) { demo = false; S = null; closeModal(); return lockHome(); }
+  stay = false; staySaved = 0; await write(kv => kv.delete('session')).catch(() => {});
   await autoRun; await autoBackup(); await flush();
   if (dirty) return;
   lockNote = !folder ? null : folderState === 'ok' && !changed ? [true, 'La clé est à jour. Éjectez-la avant de la retirer.'] : [false, 'La clé n\'est PAS à jour. Rouvrez le logiciel avant de changer d\'ordinateur.']; // enregistrement en échec : ne pas perdre la saisie
@@ -236,7 +253,7 @@ async function lock() {
 }
 let last = Date.now();
 ['pointerdown', 'keydown', 'input'].forEach(e => addEventListener(e, () => { last = Date.now(); }, { passive: true }));
-setInterval(() => { if (S && !demo && Date.now() - last > (S.settings.verrou || 15) * 60000) lock(); }, 10000);
+setInterval(() => { if (!S || demo) return; if (Date.now() - last > idle()) lock(); else saveSession().catch(() => {}); }, 10000);
 
 function enter() { last = Date.now(); render(); if (!demo && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); }
 const checkNew = d => d.a.length < 12 ? 'Le mot de passe doit contenir au moins 12 caractères.' : d.a !== d.b ? 'Les deux mots de passe sont différents.' : '';
@@ -521,7 +538,7 @@ const P = {
     <section class="card"><h2>Prestations</h2><div class="stack">${S.types.map(t => h`<div class="row"><input aria-label="Nom" style="flex:3 1 200px;width:auto" value="${t.nom}" ${bind('types', t, 'nom')}><label style="flex:1 1 90px">Durée (min)<input type="number" min="5" value="${t.duree}" ${bind('types', t, 'duree')}></label><label style="flex:1 1 90px">Prix (€)<input inputmode="decimal" value="${plain(t.prix)}" ${bind('types', t, 'prix')}></label><button class="d" data-a="delType" data-id="${t.id}">Supprimer</button></div>`)}<button data-a="addType">Ajouter une prestation</button></div></section>
     <section class="card"><h2>Trames de séance</h2><p class="muted">Textes prêts à compléter, à insérer en un clic pendant une séance.</p>${S.trames.map(t => h`<details style="margin-bottom:10px"><summary>${t.nom}</summary><div class="grid" style="margin:10px 0">${inp('trames', t, 'nom', 'Nom')}${TFIELDS.map(([k, l]) => area('trames', t, k, l))}</div><button class="d" data-a="delTrame" data-id="${t.id}">Supprimer la trame</button></details>`)}<button data-a="addTrame">Ajouter une trame</button></section>
     <section class="card"><h2>Revenu net et avis</h2><div class="grid">${i('cotis', 'Cotisations sociales (% des recettes)')}${i('impot', 'Impôt (% des recettes)')}${i('objectif', 'Objectif net par mois (€)')}${i('avis', 'Lien pour laisser un avis (https://…)', 'url')}</div><p class="small muted" style="margin-top:8px">Vos taux figurent sur votre compte Urssaf, ou demandez-les à votre comptable. Le lien d'avis est ajouté à l'e-mail de facture ; laissez-le vide pour ne rien demander.</p></section>
-    <section class="card"><h2>Agenda et rappels</h2><div class="grid">${i('debut', 'Début de journée (heure)', 'number')}${i('fin', 'Fin de journée (heure)', 'number')}${i('verrou', 'Verrouillage après (minutes)', 'number')}<label class="full">Message de rappel<textarea ${bind('settings', s, 'sms')}>${s.sms}</textarea></label></div><p class="small muted" style="margin-top:8px">Mots remplacés automatiquement : {prenom}, {date}, {heure}, {praticien}.</p></section>
+    <section class="card"><h2>Agenda et rappels</h2><div class="grid">${i('debut', 'Début de journée (heure)', 'number')}${i('fin', 'Fin de journée (heure)', 'number')}${i('verrou', 'Verrouillage et fin de session après (minutes)', 'number')}<label class="full">Message de rappel<textarea ${bind('settings', s, 'sms')}>${s.sms}</textarea></label></div><p class="small muted" style="margin-top:8px">Mots remplacés automatiquement : {prenom}, {date}, {heure}, {praticien}.</p></section>
     ${!demo && h`<section class="card"><h2>Changer le mot de passe</h2><form data-f="changePw" class="grid"><label>Mot de passe actuel<input type="password" name="old" autocomplete="current-password" required></label><label>Nouveau<input type="password" name="a" autocomplete="new-password" required></label><label>Confirmer<input type="password" name="b" autocomplete="new-password" required></label><div class="full"><div id="err" role="alert"></div><button>Changer</button></div></form></section>`}</div>`;
   }
 };
@@ -601,9 +618,11 @@ const F = {
     vault = v; key = k; pending = st; lockScreen('code', { code });
   },
   codeOk() { S = pending; pending = null; go('reglages'); enter(); },
-  async unlock(d) {
+  async unlock(d, f) {
     let k; try { k = await aes(await unwrap(vault.pw, d.a)); } catch { return fail('Mot de passe incorrect.'); }
-    S = migrate(unpack(await decrypt(k, await get('kv', 'state')))); key = k; changed = await get('kv', 'unsynced') !== false; lockNote = null; enter(); await startFolder();
+    S = migrate(unpack(await decrypt(k, await get('kv', 'state')))); key = k; changed = await get('kv', 'unsynced') !== false; lockNote = null; enter();
+    if ('stay' in d || f) { stay = stayPref = !!d.stay; await write(kv => kv.put(stay, 'stay')); await saveSession(); }
+    await startFolder();
   },
   async recover(d) {
     const e = checkNew(d); if (e) return fail(e);
@@ -855,9 +874,9 @@ function demoData() {
       const mine = await new Promise((ok, no) => navigator.locks.request('cabinet-osteo', { ifAvailable: true }, l => { ok(!!l); return l && new Promise(() => {}); }).catch(no));
       if (!mine) return lockScreen('blocked');
     }
-    db = await openDb(); vault = await get('kv', 'vault') || null; await loadDevice();
+    db = await openDb(); vault = await get('kv', 'vault') || null; await loadDevice(); stayPref = await get('kv', 'stay') === true;
   } catch { db = null; }
-  lockHome();
+  if (!vault || !await resumeSession()) lockHome();
   if (location.protocol.startsWith('http') && 'serviceWorker' in navigator && db) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 </script></body></html>
