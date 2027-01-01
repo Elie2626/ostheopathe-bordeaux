@@ -2,7 +2,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 const r = f => readFileSync(new URL(f, import.meta.url), 'utf8');
-const js = '\n' + r('app.js'), css = r('app.css');
+const logo = 'data:image/webp;base64,' + readFileSync(new URL('logo.webp', import.meta.url)).toString('base64');
+const js = '\n' + r('app.js').replace('%LOGO%', logo), css = r('app.css');
 if (/<\/script/i.test(js)) throw new Error('app.js ne doit pas contenir de balise de fin de script');
 const hash = createHash('sha256').update(js).digest('base64');
 writeFileSync(new URL('index.html', import.meta.url), `<!DOCTYPE html>

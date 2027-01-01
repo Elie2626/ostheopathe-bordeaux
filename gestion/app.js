@@ -31,6 +31,7 @@ const age = n => {
   return m < 0 ? '' : m < 24 ? `${m} mois` : `${Math.floor(m / 12)} ans`;
 };
 const act = t => `Séance d'ostéopathie (${t.nom})`;
+const LOGO = '%LOGO%'; // remplacé par gestion/logo.webp dans build.mjs
 const MODES = ['Carte bancaire', 'Espèces', 'Chèque', 'Virement'];
 const STATUTS = { prevu: 'Prévu', honore: 'Honoré', absent: 'Absent', annule: 'Annulé' };
 const opts = (l, v) => l.map(o => { const [k, t] = Array.isArray(o) ? o : [o, o]; return h`<option value="${k}" ${k === v ? new Raw('selected') : ''}>${t}</option>`; });
@@ -146,7 +147,7 @@ function lockScreen(mode, extra = {}) {
       ${vault && h`<div class="note red">Toutes les données actuelles de cet appareil seront remplacées par celles de la sauvegarde.</div><label class="chk"><input type="checkbox" required>J'ai compris, remplacer les données</label>`}
       <div id="err" role="alert"></div><div class="row"><button class="p">Restaurer</button><button type="button" data-a="lockHome">Retour</button></div></form>`
   }[mode]();
-  a.innerHTML = out(h`<div class="lock"><h1 style="margin-bottom:18px">Gestion du cabinet</h1><div class="card">${body}</div><p class="small muted" style="margin-top:14px">Les données restent sur cet appareil, chiffrées. Rien n'est envoyé sur internet.</p></div>`);
+  a.innerHTML = out(h`<div class="lock"><img class="logo" src="${LOGO}" alt="Logo Matteo Lencou" width="112" height="112" style="margin:0 auto 16px"><h1 style="margin-bottom:18px;text-align:center">Gestion du cabinet</h1><div class="card">${body}</div><p class="small muted" style="margin-top:14px">Les données restent sur cet appareil, chiffrées. Rien n'est envoyé sur internet.</p></div>`);
   const i = $('#app input'); if (i) i.focus();
 }
 const lockHome = () => lockScreen(!db ? 'nostore' : vault ? 'unlock' : 'create');
@@ -306,7 +307,7 @@ const P = {
     const rec = S.factures.filter(f => f.paiement && f.paiement.date.startsWith(m)), due = unpaid();
     const rappel = S.patients.filter(p => p.rappel && p.rappel <= t), tom = S.rdvs.filter(r => r.date === addDays(t, 1) && r.patientId && r.statut === 'prevu');
     const old = !S.lastBackup || S.lastBackup < addDays(t, -7);
-    return h`<div class="head"><div><h1>Bonjour</h1><div class="muted">${long(t)}</div></div><div class="row"><button data-a="newPatient">Nouveau patient</button><button class="p" data-a="newRdv">Nouveau rendez-vous</button></div></div><div class="stack">
+    return h`<div class="head"><div class="row"><img class="logo" src="${LOGO}" alt="Logo Matteo Lencou" width="76" height="76"><div><h1>Bonjour</h1><div class="muted">${long(t)}</div></div></div><div class="row"><button data-a="newPatient">Nouveau patient</button><button class="p" data-a="newRdv">Nouveau rendez-vous</button></div></div><div class="stack">
     ${folderNote()}${!demo && old && !folderState && h`<div class="note row between"><span>${S.lastBackup ? `Dernière sauvegarde le ${fr(S.lastBackup)}.` : 'Aucune sauvegarde pour le moment.'} Si cet ordinateur tombe en panne, seule une sauvegarde permet de retrouver vos dossiers.</span><button data-a="backup">Sauvegarder</button></div>`}
     <div class="kpis"><div class="card">Rendez-vous aujourd'hui<b>${list.filter(r => r.patientId).length}</b></div><div class="card">Séances ce mois-ci<b>${S.seances.filter(s => s.date.startsWith(m)).length}</b></div><div class="card">Encaissé ce mois-ci<b>${eur(sum(rec, f => f.total))}</b></div><div class="card">À encaisser<b>${eur(sum(due, f => f.total))}</b></div></div>
     <div class="cols"><section class="card"><h2>Aujourd'hui</h2>${list.length ? h`<ul class="list">${list.map(r => h`<li class="row between"><span><b>${r.heure}</b> &nbsp;${r.patientId ? name(by('patients', r.patientId)) : r.titre || 'Indisponible'} <span class="tag ${r.statut === 'honore' ? 'ok' : r.statut === 'absent' ? 'no' : ''}">${STATUTS[r.statut]}</span></span><button data-a="editRdv" data-id="${r.id}">Ouvrir</button></li>`)}</ul>` : h`<p class="muted">Aucun rendez-vous.</p>`}</section>
